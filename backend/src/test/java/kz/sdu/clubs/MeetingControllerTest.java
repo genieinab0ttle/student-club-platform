@@ -1,67 +1,84 @@
-package kz.sdu.clubs.meetings;
-
-import org.junit.jupiter.api.Test;
+package kz.sdu.clubs;
+import kz.sdu.clubs.accounts.*;
+import kz.sdu.clubs.meetings.model.Meeting;
+import kz.sdu.clubs.meetings.repository.MeetingRepository;
+import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
-
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import java.time.LocalDate;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-
-@SpringBootTest
-@AutoConfigureMockMvc
-@Transactional
+@SpringBootTest @AutoConfigureMockMvc @Transactional
 class MeetingControllerTest {
-
-    @Autowired
-    private MockMvc mockMvc;
-
-    @Test
-    void shouldCreateMeetingSuccessfully() throws Exception {
-        mockMvc.perform(post("/api/meetings")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {
-                        "title": "Test Meeting",
-                        "date": "2026-11-27",
-                        "time": "07:27:00",
-                        "location": "Room 204"
-                    }
-                    """))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.title").value("Test Meeting"));
-    }
-
-    @Test
-    void shouldRejectMeetingWithBlankTitle() throws Exception {
-        mockMvc.perform(post("/api/meetings")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {
-                        "title": "",
-                        "date": "2026-11-27",
-                        "time": "07:27:00",
-                        "location": "Room 204"
-                    }
-                    """))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void shouldRejectMeetingInThePast() throws Exception {
-        mockMvc.perform(post("/api/meetings")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {
-                        "title": "Past Meeting",
-                        "date": "2020-01-01",
-                        "time": "07:27:00",
-                        "location": "Room 204"
-                    }
-                    """))
-                .andExpect(status().isBadRequest());
-    }
+ @Autowired MockMvc mvc;
+ @Autowired AppUserRepository users;
+ @Autowired MeetingRepository meetings;
+ @Autowired PasswordEncoder encoder;
+ String head,member,other;
+ String auth(String email){return "Basic "+Base64.getEncoder().encodeToString(
+  (email+":testPassword123").getBytes(StandardCharsets.UTF_8));}
+ @BeforeEach void setup(){
+  users.save(new AppUser("head@test.local",encoder.encode("testPassword123"),"Head",Role.CLUB_HEAD,"WINX"));
+  users.save(new AppUser("member@test.local",encoder.encode("testPassword123"),"Member",Role.MEMBER,"WINX"));
+  users.save(new AppUser("other@test.local",encoder.encode("testPassword123"),"Other",Role.CLUB_HEAD,"OTHER"));
+  head=auth("head@test.local");member=auth("member@test.local");other=auth("other@test.local");
+ }
+ String input(LocalDate date,String end){return """
+  {"title":"Team Meeting","date":"%s","time":"14:00","endTime":"%s","location":"h01"}
+  """.formatted(date,end);}
+ long create() throws Exception {
+  mvc.perform(post("/api/meetings").header("Authorization",head).contentType("application/json")
+   .content(input(LocalDate.now().plusDays(1),"15:00"))).andExpect(status().isCreated());
+  return meetings.findByClubCodeOrderByDateAscTimeAsc("WINX").get(0).getId();
+ }
+ @Test void successfulCreationIsStoredAndReturnedByGet() throws Exception {
+  long id=create();assertNotNull(meetings.findById(id).orElseThrow().getEndTime());
+  mvc.perform(get("/api/meetings").header("Authorization",member))
+   .andExpect(status().isOk()).andExpect(jsonPath("$[0].title").value("Team Meeting"));
+ }
+ @Test void pastDateIsRejected() throws Exception {
+  mvc.perform(post("/api/meetings").header("Authorization",head).contentType("application/json")
+   .content(input(LocalDate.now().minusDays(1),"15:00"))).andExpect(status().isBadRequest());
+ }
+ @Test void equalStartAndEndIsRejected() throws Exception {
+  mvc.perform(post("/api/meetings").header("Authorization",head).contentType("application/json")
+   .content(input(LocalDate.now().plusDays(1),"14:00"))).andExpect(status().isBadRequest());
+ }
+ @Test void todayIsAllowed() throws Exception {
+  mvc.perform(post("/api/meetings").header("Authorization",head).contentType("application/json")
+   .content(input(LocalDate.now(),"15:00"))).andExpect(status().isCreated());
+ }
+ @Test void memberCannotCreate() throws Exception {
+  mvc.perform(post("/api/meetings").header("Authorization",member).contentType("application/json")
+   .content(input(LocalDate.now().plusDays(1),"15:00"))).andExpect(status().isForbidden());
+ }
+ @Test void otherClubCannotSeeOrChangeMeeting() throws Exception {
+  long id=create();
+  mvc.perform(get("/api/meetings").header("Authorization",other)).andExpect(jsonPath("$.length()").value(0));
+  mvc.perform(put("/api/meetings/"+id).header("Authorization",other).contentType("application/json")
+   .content(input(LocalDate.now().plusDays(2),"16:00"))).andExpect(status().isNotFound());
+ }
+ @Test void repeatedCancellationIsSafe() throws Exception {
+  long id=create();
+  for(int i=0;i<2;i++) mvc.perform(post("/api/meetings/"+id+"/cancel").header("Authorization",head))
+   .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+  assertEquals(1,meetings.findByClubCodeOrderByDateAscTimeAsc("WINX").size());
+ }
+ @Test void editingAndDateFilterWork() throws Exception {
+  long id=create();LocalDate changed=LocalDate.now().plusDays(2);
+  mvc.perform(put("/api/meetings/"+id).header("Authorization",head).contentType("application/json")
+   .content(input(changed,"16:00"))).andExpect(status().isOk()).andExpect(jsonPath("$.endTime").value("16:00:00"));
+  mvc.perform(get("/api/meetings").param("date",changed.plusDays(1).toString()).header("Authorization",member))
+   .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+ }
+ @Test void anonymousAccessIsRejected() throws Exception {
+  mvc.perform(get("/api/meetings")).andExpect(status().isUnauthorized());
+ }
 }
