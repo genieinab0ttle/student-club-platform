@@ -1,88 +1,271 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import "./App.css";
 
+const API = "http://localhost:8080/api";
+
+const EMPTY_MEETING = {
+  title: "",
+  date: "",
+  time: "",
+  location: "",
+};
+
+function basicHeader(email, password) {
+  const bytes = new TextEncoder().encode(`${email}:${password}`);
+  const binary = Array.from(
+    bytes,
+    (byte) => String.fromCharCode(byte)
+  ).join("");
+
+  return `Basic ${btoa(binary)}`;
+}
+
+async function errorMessage(response) {
+  const text = await response.text();
+
+  try {
+    const data = JSON.parse(text);
+    return data.message || data.detail || data.error || "Request failed.";
+  } catch {
+    return text || "Request failed.";
+  }
+}
+
 function App() {
-  const [meeting, setMeeting] = useState({
-    title: "",
-    date: "",
-    time: "",
-    location: "",
-  });
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authorization, setAuthorization] = useState("");
+  const [account, setAccount] = useState(null);
 
+  const [meeting, setMeeting] = useState({ ...EMPTY_MEETING });
   const [meetings, setMeetings] = useState([]);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    fetch("http://localhost:8080/api/meetings")
-      .then((response) => response.json())
-      .then((data) => setMeetings(data))
-      .catch((error) => console.error(error));
-  }, []);
-
-  function handleChange(event) {
-    setMeeting({
-      ...meeting,
-      [event.target.name]: event.target.value,
+  async function loadMeetings(header) {
+    const response = await fetch(`${API}/meetings`, {
+      headers: { Authorization: header },
     });
+
+    if (!response.ok) {
+      throw new Error(await errorMessage(response));
+    }
+
+    setMeetings(await response.json());
   }
 
-  async function handleSubmit(event) {
+  async function signIn(event) {
     event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    const header = basicHeader(email.trim(), password);
 
     try {
-      const response = await fetch("http://localhost:8080/api/meetings", {
+      const response = await fetch(`${API}/auth/me`, {
+        headers: { Authorization: header },
+      });
+
+      if (!response.ok) {
+        throw new Error(await errorMessage(response));
+      }
+
+      const user = await response.json();
+
+      if (user.role !== "ROOM_COORDINATOR") {
+        await loadMeetings(header);
+      } else {
+        setMeetings([]);
+      }
+
+      setAuthorization(header);
+      setAccount(user);
+      setPassword("");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function signOut() {
+    setAuthorization("");
+    setAccount(null);
+    setEmail("");
+    setPassword("");
+    setMeetings([]);
+    setMeeting({ ...EMPTY_MEETING });
+    setError("");
+    setNotice("");
+  }
+
+  function handleChange(event) {
+    setMeeting((current) => ({
+      ...current,
+      [event.target.name]: event.target.value,
+    }));
+  }
+
+  async function createMeeting(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(`${API}/meetings`, {
         method: "POST",
         headers: {
+          Authorization: authorization,
           "Content-Type": "application/json",
         },
         body: JSON.stringify(meeting),
       });
 
       if (!response.ok) {
-        throw new Error("Failed to create meeting");
+        throw new Error(await errorMessage(response));
       }
 
-      const savedMeeting = await response.json();
+      const saved = await response.json();
 
-      setMeetings([...meetings, savedMeeting]);
-      setMeeting({ title: "", date: "", time: "", location: "" });
-    } catch (error) {
-      alert("Could not create meeting. Check the backend.");
-      console.error(error);
+      setMeetings((current) => [...current, saved]);
+      setMeeting({ ...EMPTY_MEETING });
+      setNotice(`Meeting "${saved.title}" created successfully.`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
     }
+  }
+
+  if (!account) {
+    return (
+      <main className="container">
+        <h1>Student Club Management</h1>
+        <h2>Sign in</h2>
+        <p>Use your approved SDU account.</p>
+
+        <form onSubmit={signIn}>
+          <label htmlFor="email">Email</label>
+          <input
+            id="email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            autoComplete="username"
+            required
+          />
+
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="current-password"
+            required
+          />
+
+          <button disabled={busy} type="submit">
+            {busy ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+
+        {error && <p role="alert">{error}</p>}
+      </main>
+    );
   }
 
   return (
     <main className="container">
       <h1>Student Club Management</h1>
-      <h2>Create a Club Meeting</h2>
-
-      <form onSubmit={handleSubmit}>
-        <label>Meeting title</label>
-        <input name="title" value={meeting.title} onChange={handleChange} required />
-
-        <label>Date</label>
-        <input type="date" name="date" value={meeting.date} onChange={handleChange} required />
-
-        <label>Time</label>
-        <input type="time" name="time" value={meeting.time} onChange={handleChange} required />
-
-        <label>Location</label>
-        <input name="location" value={meeting.location} onChange={handleChange} required />
-
-        <button type="submit">Create Meeting</button>
-      </form>
 
       <section>
-        <h2>All Club Meetings</h2>
-
-        {meetings.map((item) => (
-          <div key={item.id}>
-            <h3>{item.title}</h3>
-            <p>{item.date} at {item.time}</p>
-            <p>{item.location}</p>
-          </div>
-        ))}
+        <h2>{account.displayName}</h2>
+        <p>{account.email}</p>
+        <p>Role: {account.role.replaceAll("_", " ")}</p>
+        {account.clubCode && <p>Club: {account.clubCode}</p>}
+        <button onClick={signOut}>Sign out</button>
       </section>
+
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+
+      {account.role === "CLUB_HEAD" && (
+        <section>
+          <h2>Create a Club Meeting</h2>
+
+          <form onSubmit={createMeeting}>
+            <label htmlFor="title">Meeting title</label>
+            <input
+              id="title"
+              name="title"
+              value={meeting.title}
+              onChange={handleChange}
+              required
+            />
+
+            <label htmlFor="date">Date</label>
+            <input
+              id="date"
+              name="date"
+              type="date"
+              value={meeting.date}
+              onChange={handleChange}
+              required
+            />
+
+            <label htmlFor="time">Time</label>
+            <input
+              id="time"
+              name="time"
+              type="time"
+              value={meeting.time}
+              onChange={handleChange}
+              required
+            />
+
+            <label htmlFor="location">Location</label>
+            <input
+              id="location"
+              name="location"
+              value={meeting.location}
+              onChange={handleChange}
+              required
+            />
+
+            <button disabled={busy} type="submit">
+              {busy ? "Creating..." : "Create Meeting"}
+            </button>
+          </form>
+        </section>
+      )}
+
+      {account.role === "ROOM_COORDINATOR" ? (
+        <section>
+          <h2>Room Coordinator</h2>
+          <p>
+            Your account is ready.
+            Room request management will be added in the next step.
+          </p>
+        </section>
+      ) : (
+        <section>
+          <h2>Club Meetings</h2>
+
+          {meetings.length === 0 && <p>No meetings yet.</p>}
+
+          {meetings.map((item) => (
+            <article key={item.id}>
+              <h3>{item.title}</h3>
+              <p>{item.date} at {item.time}</p>
+              <p>{item.location}</p>
+            </article>
+          ))}
+        </section>
+      )}
     </main>
   );
 }
