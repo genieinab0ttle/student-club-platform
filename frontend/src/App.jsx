@@ -45,6 +45,9 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [filterDate, setFilterDate] = useState("");
+  const [rooms, setRooms] = useState([]);
+  const [roomRequests, setRoomRequests] = useState([]);
+  const [selectedRooms, setSelectedRooms] = useState({});
 
   async function loadMeetings(header) {
     const response = await fetch(`${API}/meetings`, {
@@ -83,6 +86,7 @@ function App() {
         setMeetings([]);
       }
 
+      await loadRoomData(header);
       setAuthorization(header);
       setAccount(user);
       setPassword("");
@@ -95,6 +99,7 @@ function App() {
 
   function signOut() {
     setEditingId(null);
+    setRooms([]); setRoomRequests([]); setSelectedRooms({});
     setFilterDate("");
     setAuthorization("");
     setAccount(null);
@@ -141,6 +146,7 @@ function App() {
       setMeeting({ ...EMPTY_MEETING });
       setNotice(`Meeting "${saved.title}" ${editingId ? "updated" : "created"} successfully.`);
       setEditingId(null);
+      await refreshRoomsAfterSave();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -168,6 +174,39 @@ function App() {
       setMeetings(current => current.map(m => m.id === saved.id ? saved : m));
       if (editingId === saved.id) { setEditingId(null); setMeeting({...EMPTY_MEETING}); }
       setNotice("Meeting cancelled.");
+      await refreshRoomsAfterSave();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function loadRoomData(header) {
+    const responses = await Promise.all([
+      fetch(`${API}/rooms`, {headers: {Authorization: header}}),
+      fetch(`${API}/room-requests`, {headers: {Authorization: header}}),
+    ]);
+    for (const response of responses) {
+      if (!response.ok) throw new Error(await errorMessage(response));
+    }
+    const [roomData, requestData] = await Promise.all(responses.map(r => r.json()));
+    setRooms(roomData); setRoomRequests(requestData);
+  }
+
+  async function refreshRoomsAfterSave() {
+    try { await loadRoomData(authorization); }
+    catch { setError("Saved successfully, but room status could not refresh. Click Refresh Room Requests."); }
+  }
+
+  async function roomAction(path, body, message) {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`${API}${path}`, {
+        method: "POST",
+        headers: {Authorization: authorization, "Content-Type": "application/json"},
+        ...(body ? {body: JSON.stringify(body)} : {}),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      setNotice(message);
+      await refreshRoomsAfterSave();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -285,10 +324,7 @@ function App() {
       {account.role === "ROOM_COORDINATOR" ? (
         <section>
           <h2>Room Coordinator</h2>
-          <p>
-            Your account is ready.
-            Room request management will be added in the next step.
-          </p>
+          <p>Review pending requests below. Only approved requests reserve a room.</p>
         </section>
       ) : (
         <section>
@@ -312,12 +348,47 @@ function App() {
                 <div>
                   <button disabled={busy} onClick={() => editMeeting(item)}>Edit</button>
                   <button disabled={busy} onClick={() => cancelMeeting(item)}>Cancel Meeting</button>
+                  <label htmlFor={`room-${item.id}`}>Request a room</label>
+                  <select id={`room-${item.id}`} value={selectedRooms[item.id] || ""}
+                    onChange={e => setSelectedRooms(current => ({...current, [item.id]: e.target.value}))}>
+                    <option value="">Choose room</option>
+                    {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+                  </select>
+                  <button disabled={busy || !selectedRooms[item.id] || roomRequests.some(r =>
+                    r.meetingId === item.id && ["PENDING", "APPROVED"].includes(r.status))}
+                    onClick={() => roomAction("/room-requests", {
+                      meetingId: item.id, roomId: Number(selectedRooms[item.id]),
+                    }, "Room request submitted. Waiting for coordinator approval.")}>
+                    Submit Room Request
+                  </button>
                 </div>
               )}
             </article>
           ))}
         </section>
       )}
+      <section>
+        <h2>{account.role === "ROOM_COORDINATOR" ? "All Room Requests" : "Club Room Requests"}</h2>
+        <p>A location entered in the meeting form is a preference. The room below is reserved only when APPROVED.</p>
+        <button disabled={busy} onClick={() => loadRoomData(authorization).catch(err => setError(err.message))}>
+          Refresh Room Requests
+        </button>
+        {roomRequests.length === 0 && <p>No room requests yet.</p>}
+        {roomRequests.map(request => (
+          <article key={request.id}>
+            <h3>{request.meetingTitle} — {request.roomName}</h3>
+            <p>Club: {request.clubCode} | Request #{request.id}</p>
+            <p>{request.date}: {request.startTime} – {request.endTime}</p>
+            <p><strong>Status: {request.status}</strong></p>
+            {account.role === "ROOM_COORDINATOR" && request.status === "PENDING" && (
+              <div>
+                <button disabled={busy} onClick={() => roomAction(`/room-requests/${request.id}/approve`, null, "Room request approved.")}>Approve</button>
+                <button disabled={busy} onClick={() => roomAction(`/room-requests/${request.id}/reject`, null, "Room request rejected.")}>Reject</button>
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
     </main>
   );
 }

@@ -1,5 +1,6 @@
 package kz.sdu.clubs.meetings.service;
 import kz.sdu.clubs.accounts.*;
+import kz.sdu.clubs.shared.SchedulingLock;
 import kz.sdu.clubs.meetings.model.*;
 import kz.sdu.clubs.meetings.repository.MeetingRepository;
 import kz.sdu.clubs.meetings.event.*;
@@ -16,9 +17,10 @@ public class MeetingService {
  private final MeetingRepository repository;
  private final ApplicationEventPublisher publisher;
  private final AccountService accounts;
+ private final SchedulingLock schedulingLock;
  public MeetingService(MeetingRepository repository, ApplicationEventPublisher publisher,
-                       AccountService accounts){
-  this.repository=repository;this.publisher=publisher;this.accounts=accounts;
+                       AccountService accounts, SchedulingLock schedulingLock){
+  this.repository=repository;this.publisher=publisher;this.accounts=accounts;this.schedulingLock=schedulingLock;
  }
  private AppUser user(String email, boolean write){
   AppUser user=accounts.findByEmail(email);
@@ -60,7 +62,8 @@ public class MeetingService {
    .filter(m->date==null || date.equals(m.getDate())).toList();
  }
  public Meeting updateMeeting(Long id,MeetingInput input,String email){
-  Meeting m=owned(id,user(email,true));
+  AppUser actor=user(email,true);schedulingLock.acquire();
+  Meeting m=owned(id,actor);
   if("CANCELLED".equals(m.getStatus()))
    throw new IllegalArgumentException("Cancelled meetings cannot be edited");
   validate(input);
@@ -72,7 +75,8 @@ public class MeetingService {
   return saved;
  }
  public Meeting cancelMeeting(Long id,String email){
-  Meeting m=owned(id,user(email,true));
+  AppUser actor=user(email,true);schedulingLock.acquire();
+  Meeting m=owned(id,actor);
   if("CANCELLED".equals(m.getStatus())) return m;
   m.setStatus("CANCELLED");Meeting saved=repository.saveAndFlush(m);
   publisher.publishEvent(new MeetingCancelled(id));return saved;

@@ -20,7 +20,7 @@ class MeetingCreatedEventTest {
   AccountService accounts=mock(AccountService.class);
   when(accounts.findByEmail("head")).thenReturn(new AppUser("head","hash","Head",Role.CLUB_HEAD,"WINX"));
   when(repo.saveAndFlush(any(Meeting.class))).thenThrow(new IllegalStateException("Database unavailable"));
-  MeetingService service=new MeetingService(repo,publisher,accounts);
+  MeetingService service=new MeetingService(repo,publisher,accounts,mock(kz.sdu.clubs.shared.SchedulingLock.class));
   assertThrows(IllegalStateException.class,()->service.createMeeting(new MeetingInput(
    "Test",LocalDate.now().plusDays(1),LocalTime.of(14,0),LocalTime.of(15,0),"h01"),"head"));
   verifyNoInteractions(publisher);

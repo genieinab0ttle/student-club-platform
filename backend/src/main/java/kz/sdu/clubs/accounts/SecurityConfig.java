@@ -82,6 +82,12 @@ public class SecurityConfig {
                     .hasAnyRole("CLUB_HEAD", "MEMBER")
                 .requestMatchers("/api/meetings", "/api/meetings/**")
                     .hasRole("CLUB_HEAD")
+                .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/room-requests")
+                    .hasAnyRole("CLUB_HEAD", "MEMBER", "ROOM_COORDINATOR")
+                .requestMatchers(HttpMethod.POST, "/api/room-requests")
+                    .hasRole("CLUB_HEAD")
+                .requestMatchers(HttpMethod.POST, "/api/room-requests/*/approve", "/api/room-requests/*/reject")
+                    .hasRole("ROOM_COORDINATOR")
                 .anyRequest().denyAll()
             )
             .build();
