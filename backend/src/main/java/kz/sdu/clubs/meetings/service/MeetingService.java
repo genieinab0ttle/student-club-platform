@@ -1,43 +1,91 @@
 package kz.sdu.clubs.meetings.service;
-
-import kz.sdu.clubs.meetings.model.Meeting;
+import kz.sdu.clubs.accounts.*;
+import kz.sdu.clubs.meetings.model.*;
 import kz.sdu.clubs.meetings.repository.MeetingRepository;
-import kz.sdu.clubs.meetings.event.MeetingCreated;
+import kz.sdu.clubs.meetings.event.*;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.util.List;
-import java.util.UUID;
-
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import java.time.*;
+import java.util.*;
 @Service
+@Transactional
 public class MeetingService {
-
-    private final MeetingRepository meetingRepository;
-    private final ApplicationEventPublisher eventPublisher;
-
-    public MeetingService(MeetingRepository meetingRepository,
-                          ApplicationEventPublisher eventPublisher) {
-        this.meetingRepository = meetingRepository;
-        this.eventPublisher = eventPublisher;
-    }
-
-    public Meeting createMeeting(Meeting meeting) {
-    if (meeting.getDate().isBefore(LocalDate.now())) {
-        throw new IllegalArgumentException("Meeting date cannot be in the past");
-    }
-
-    Meeting savedMeeting = meetingRepository.save(meeting);
-    eventPublisher.publishEvent(new MeetingCreated(
-            UUID.randomUUID().toString(),
-            savedMeeting.getId(),
-            Instant.now(),
-            savedMeeting.getTitle()
-    ));
-    return savedMeeting;
-}
-
-    public List<Meeting> getAllMeetings() {
-        return meetingRepository.findAll();
-    }
+ private final MeetingRepository repository;
+ private final ApplicationEventPublisher publisher;
+ private final AccountService accounts;
+ public MeetingService(MeetingRepository repository, ApplicationEventPublisher publisher,
+                       AccountService accounts){
+  this.repository=repository;this.publisher=publisher;this.accounts=accounts;
+ }
+ private AppUser user(String email, boolean write){
+  AppUser user=accounts.findByEmail(email);
+  if ((write && user.getRole()!=Role.CLUB_HEAD) ||
+      (!write && user.getRole()!=Role.CLUB_HEAD && user.getRole()!=Role.MEMBER) ||
+      user.getClubCode()==null || user.getClubCode().isBlank())
+   throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Club access denied");
+  return user;
+ }
+ private Meeting owned(Long id, AppUser user){
+  Meeting m=repository.findById(id).orElseThrow(()->
+   new ResponseStatusException(HttpStatus.NOT_FOUND,"Meeting not found"));
+  if(!Objects.equals(m.getClubCode(),user.getClubCode()))
+   throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Meeting not found");
+  return m;
+ }
+ private void validate(MeetingInput input){
+  if(input.date().isBefore(LocalDate.now()))
+   throw new IllegalArgumentException("Meeting date cannot be in the past");
+  if(!input.endTime().isAfter(input.time()))
+   throw new IllegalArgumentException("End time must be later than start time");
+ }
+ private void fill(Meeting m,MeetingInput input){
+  m.setTitle(input.title().trim());m.setDate(input.date());m.setTime(input.time());
+  m.setEndTime(input.endTime());m.setLocation(input.location().trim());
+ }
+ public Meeting createMeeting(MeetingInput input,String email){
+  AppUser user=user(email,true);validate(input);
+  Meeting m=new Meeting();fill(m,input);m.setClubCode(user.getClubCode());
+  Meeting saved=repository.saveAndFlush(m);
+  publisher.publishEvent(new MeetingCreated(UUID.randomUUID().toString(),
+   saved.getId(),Instant.now(),saved.getTitle()));
+  return saved;
+ }
+ @Transactional(readOnly=true)
+ public List<Meeting> getMeetings(String email,LocalDate date){
+  AppUser user=user(email,false);
+  return repository.findByClubCodeOrderByDateAscTimeAsc(user.getClubCode()).stream()
+   .filter(m->date==null || date.equals(m.getDate())).toList();
+ }
+ public Meeting updateMeeting(Long id,MeetingInput input,String email){
+  Meeting m=owned(id,user(email,true));
+  if("CANCELLED".equals(m.getStatus()))
+   throw new IllegalArgumentException("Cancelled meetings cannot be edited");
+  validate(input);
+  boolean changed=!Objects.equals(m.getDate(),input.date()) ||
+   !Objects.equals(m.getTime(),input.time()) || !Objects.equals(m.getEndTime(),input.endTime()) ||
+   !Objects.equals(m.getLocation(),input.location().trim());
+  fill(m,input);Meeting saved=repository.saveAndFlush(m);
+  if(changed) publisher.publishEvent(new MeetingScheduleChanged(id));
+  return saved;
+ }
+ public Meeting cancelMeeting(Long id,String email){
+  Meeting m=owned(id,user(email,true));
+  if("CANCELLED".equals(m.getStatus())) return m;
+  m.setStatus("CANCELLED");Meeting saved=repository.saveAndFlush(m);
+  publisher.publishEvent(new MeetingCancelled(id));return saved;
+ }
+ // Rooms must use this service, not the Meetings repository.
+ @Transactional(readOnly=true)
+ public Meeting requireActiveMeetingForClub(Long id,String clubCode){
+  Meeting m=repository.findById(id).orElseThrow(()->
+   new ResponseStatusException(HttpStatus.NOT_FOUND,"Meeting not found"));
+  if(!Objects.equals(clubCode,m.getClubCode()))
+   throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Meeting not found");
+  if("CANCELLED".equals(m.getStatus()))
+   throw new IllegalArgumentException("Meeting is cancelled");
+  return m;
+ }
 }

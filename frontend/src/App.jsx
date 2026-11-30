@@ -8,6 +8,7 @@ const EMPTY_MEETING = {
   date: "",
   time: "",
   location: "",
+  endTime: "",
 };
 
 function basicHeader(email, password) {
@@ -42,6 +43,8 @@ function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [filterDate, setFilterDate] = useState("");
 
   async function loadMeetings(header) {
     const response = await fetch(`${API}/meetings`, {
@@ -91,6 +94,8 @@ function App() {
   }
 
   function signOut() {
+    setEditingId(null);
+    setFilterDate("");
     setAuthorization("");
     setAccount(null);
     setEmail("");
@@ -115,8 +120,8 @@ function App() {
     setNotice("");
 
     try {
-      const response = await fetch(`${API}/meetings`, {
-        method: "POST",
+      const response = await fetch(editingId ? `${API}/meetings/${editingId}` : `${API}/meetings`, {
+        method: editingId ? "PUT" : "POST",
         headers: {
           Authorization: authorization,
           "Content-Type": "application/json",
@@ -130,14 +135,41 @@ function App() {
 
       const saved = await response.json();
 
-      setMeetings((current) => [...current, saved]);
+      setMeetings((current) => editingId
+        ? current.map((item) => item.id === saved.id ? saved : item)
+        : [...current, saved]);
       setMeeting({ ...EMPTY_MEETING });
-      setNotice(`Meeting "${saved.title}" created successfully.`);
+      setNotice(`Meeting "${saved.title}" ${editingId ? "updated" : "created"} successfully.`);
+      setEditingId(null);
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function editMeeting(item) {
+    setEditingId(item.id);
+    setMeeting({ title: item.title, date: item.date,
+      time: item.time?.slice(0, 5) || "", endTime: item.endTime?.slice(0, 5) || "",
+      location: item.location });
+    setError(""); setNotice(""); window.scrollTo(0, 0);
+  }
+
+  async function cancelMeeting(item) {
+    if (!window.confirm(`Cancel meeting "${item.title}"?`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`${API}/meetings/${item.id}/cancel`, {
+        method: "POST", headers: { Authorization: authorization },
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const saved = await response.json();
+      setMeetings(current => current.map(m => m.id === saved.id ? saved : m));
+      if (editingId === saved.id) { setEditingId(null); setMeeting({...EMPTY_MEETING}); }
+      setNotice("Meeting cancelled.");
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   }
 
   if (!account) {
@@ -195,7 +227,7 @@ function App() {
 
       {account.role === "CLUB_HEAD" && (
         <section>
-          <h2>Create a Club Meeting</h2>
+          <h2>{editingId ? "Edit Meeting" : "Create a Club Meeting"}</h2>
 
           <form onSubmit={createMeeting}>
             <label htmlFor="title">Meeting title</label>
@@ -227,7 +259,11 @@ function App() {
               required
             />
 
-            <label htmlFor="location">Location</label>
+            <label htmlFor="endTime">End time</label>
+            <input id="endTime" name="endTime" type="time"
+              value={meeting.endTime} onChange={handleChange} required />
+
+            <label htmlFor="location">Location (not a confirmed room booking)</label>
             <input
               id="location"
               name="location"
@@ -237,9 +273,12 @@ function App() {
             />
 
             <button disabled={busy} type="submit">
-              {busy ? "Creating..." : "Create Meeting"}
+              {busy ? "Saving..." : editingId ? "Save Changes" : "Create Meeting"}
             </button>
           </form>
+          {editingId && <button onClick={() => {
+            setEditingId(null); setMeeting({...EMPTY_MEETING});
+          }}>Stop Editing</button>}
         </section>
       )}
 
@@ -254,14 +293,27 @@ function App() {
       ) : (
         <section>
           <h2>Club Meetings</h2>
+          <label htmlFor="filterDate">Schedule for date</label>
+          <input id="filterDate" type="date" value={filterDate}
+            onChange={event => setFilterDate(event.target.value)} />
+          <button onClick={() => setFilterDate("")}>Show All Dates</button>
+          <button disabled={busy} onClick={() => loadMeetings(authorization)
+            .catch(err => setError(err.message))}>Refresh Meetings</button>
 
-          {meetings.length === 0 && <p>No meetings yet.</p>}
+          {meetings.filter(m => !filterDate || m.date === filterDate).length === 0 && <p>No meetings for this selection.</p>}
 
-          {meetings.map((item) => (
+          {meetings.filter(m => !filterDate || m.date === filterDate).map((item) => (
             <article key={item.id}>
               <h3>{item.title}</h3>
-              <p>{item.date} at {item.time}</p>
+              <p>{item.date}: {item.time} – {item.endTime || "End time not set"}</p>
+              <p>Status: {item.status || "ACTIVE"}</p>
               <p>{item.location}</p>
+              {account.role === "CLUB_HEAD" && item.status !== "CANCELLED" && (
+                <div>
+                  <button disabled={busy} onClick={() => editMeeting(item)}>Edit</button>
+                  <button disabled={busy} onClick={() => cancelMeeting(item)}>Cancel Meeting</button>
+                </div>
+              )}
             </article>
           ))}
         </section>
