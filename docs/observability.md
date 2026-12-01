@@ -5,15 +5,16 @@ Status: ✅ = implemented, planned = not implemented yet.
 
 ## 1. Important events to log
 
-| Event | Level | Status |
-|---|---|---|
-| Meeting created (meeting id, club, user) | INFO | planned |
-| Meeting rejected: blank field, past date, end time before start time (HTTP 400) | WARN | planned |
-| Failed login – wrong email or password (HTTP 401) | WARN | planned |
-| Access denied, e.g. a Member tries to create a meeting (HTTP 403) | WARN | planned |
-| Room request approved / rejected | INFO | planned |
-| Room approval rejected because of a booking conflict | WARN | planned |
-| Database connection error or unexpected exception | ERROR | ✅ default Spring Boot logging |
+| Event | Level | Where | Status |
+|---|---|---|---|
+| Meeting creation confirmed (meeting id, title) | INFO | `MeetingCreatedConfirmationConsumer` | ✅ |
+| Room request submitted (request, meeting, room) | INFO | `RoomService` | ✅ |
+| Room request approved / rejected | INFO | `RoomService` | ✅ |
+| Room approval rejected because of an overlapping booking | WARN | `RoomService` | ✅ |
+| Room reservation released after a meeting is cancelled or changed | INFO | `RoomService` | ✅ |
+| Database connection error or unexpected exception | ERROR | Spring Boot | ✅ default logging |
+| Failed login (HTTP 401) and access denied (HTTP 403) | WARN | Spring Security | planned |
+| Meeting rejected because of invalid input (HTTP 400) | WARN | `MeetingController` | planned |
 
 Logs are written to the backend console. Passwords and Authorization headers are never logged.
 
@@ -21,7 +22,7 @@ Logs are written to the backend console. Passwords and Authorization headers are
 
 | Metric | Why it is useful |
 |---|---|
-| Number of rejected room approvals because of conflicts per day | Shows how often rooms are double-requested |
+| Number of room approvals rejected because of conflicts per day (count of the WARN log) | Shows how often rooms are double-requested |
 | Number of failed logins (HTTP 401) per hour | A sudden increase can mean someone is guessing passwords |
 
 Planned implementation: Spring Boot Actuator + Micrometer counters.
@@ -29,9 +30,9 @@ Planned implementation: Spring Boot Actuator + Micrometer counters.
 ## 3. How the team notices a failure
 
 1. **Automated tests** – `mvnw clean test` fails before a broken change is merged.
-2. **ERROR log** – if PostgreSQL is not running or the DB password is wrong, the backend logs an ERROR at startup and does not start.
-3. **Frontend message** – if the API is unreachable or returns an error, the user sees an error message instead of the data.
+2. **WARN / ERROR logs** – a room conflict creates a WARN log; a database problem creates an ERROR log and the backend does not start.
+3. **Frontend message** – if the API returns an error, the user sees an error message instead of the data.
 4. **Health check (planned)** – `GET /actuator/health` returns `DOWN` when the database is unavailable.
 
 ## Failure shown in the demo
-Stop PostgreSQL → the backend logs a database connection ERROR → the frontend shows an error instead of the meetings.
+The coordinator approves two overlapping requests for the same room → the second one is rejected with HTTP 409 and the backend logs `Room approval conflict`.
