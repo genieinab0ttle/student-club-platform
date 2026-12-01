@@ -9,264 +9,87 @@
 | Arystanbek Bibinur | 240107065 |
 | Nuerjuma Ahemeili | 240107120 |
 
-## Project overview
+## Purpose
+The platform helps SDU clubs manage their activities. Milestone 4 implements one connected workflow:
+a **Club Head** signs in, creates a meeting and requests a room; a **Room Coordinator** approves or rejects the request; **Club Members** view their club's schedule.
 
-The Student Club Management Platform is intended to help SDU clubs manage meetings, room requests, announcements, interview reservations, budgets, and expenses.
-
-Milestone 3 implements one coherent flow: creating and viewing club meetings.
-
-## Implemented user flow
-
-1. The user enters a meeting title, date, time, and location.
-2. React sends the details to POST /api/meetings.
-3. The backend validates required fields and rejects dates before the current date.
-4. MeetingService saves valid meetings through MeetingRepository.
-5. PostgreSQL stores the meeting and generates its ID.
-6. The backend returns the saved meeting with HTTP 201.
-7. The frontend displays the meeting.
-8. After a page refresh, GET /api/meetings retrieves the stored meetings.
-
-A meeting location is descriptive information. It does not create an approved room booking.
-
-## Current limitations
-
-The prototype does not yet implement:
-
-- Authentication or role-based access control.
-- Club-specific meeting filtering.
-- Meeting end times, editing, or cancellation.
-- Room requests, approvals, or conflict detection.
-- Announcements, interview reservations, budgets, or expenses.
-
-Rejected meeting creation currently produces a generic frontend error message.
+## Main functionality
+- Sign-in with prepared accounts (HTTP Basic, BCrypt) and three roles: Club Head, Club Member, Room Coordinator.
+- Meetings: create, edit, cancel, view by date. Title, date, start and end time are required; no past dates; end time must be after start time. Club heads see and change only their own club's meetings.
+- Room requests: a Club Head requests a room for their meeting; only a Room Coordinator can approve or reject. Overlapping approvals for the same room are rejected (HTTP 409).
+- Cancelling or rescheduling a meeting releases its room reservation.
 
 ## Technologies
+- Frontend: JavaScript, React, Vite
+- Backend: Java 17, Spring Boot, Spring Security, Jakarta Validation, Spring Data JPA
+- Database: PostgreSQL 16 (tests: H2 in-memory)
+- Tests: JUnit 5, Spring Boot Test, MockMvc
+- Build: Maven Wrapper, npm
 
-- Frontend: JavaScript, React, Vite.
-- Backend: Java, Spring Boot, Jakarta Validation.
-- Persistence: Spring Data JPA and PostgreSQL.
-- Tests: JUnit, Spring Boot Test, and MockMvc.
-- Build tools: Maven Wrapper and npm.
+## Installation and start
+Full step-by-step instructions (software, database, environment variables, build, test, start): **[docs/deployment.md](docs/deployment.md)**
 
-The Maven project targets Java 17. The verified team environment used Java 26.0.2.1, Node.js 26.13.0, npm 11.20.0, and PostgreSQL 16.14 on macOS.
+Short version:
 
-Other environments have not yet been verified.
+    createdb -U postgres student_club
+    cd backend
+    export DB_USERNAME=postgres DB_PASSWORD=your_password DB_URL=jdbc:postgresql://localhost:5432/student_club
+    export DEMO_ACCOUNTS_ENABLED=true DEMO_HEAD_PASSWORD=... DEMO_MEMBER_PASSWORD=... DEMO_COORDINATOR_PASSWORD=...
+    ./mvnw spring-boot:run
+    # second terminal
+    cd frontend && npm ci && npm run dev
 
-## Requirements
+Open http://localhost:5173. Demo passwords are set through environment variables and are not stored in this repository.
 
-Install:
+## Run the tests
 
-- A JDK compatible with the Spring Boot version in backend/pom.xml.
-- Node.js and npm compatible with frontend/package.json.
-- PostgreSQL.
-- Git.
+    cd backend
+    ./mvnw clean test          # Windows: .\mvnw.cmd clean test
 
-## Get the project
+The tests use an in-memory H2 database, so PostgreSQL is **not** needed to run them.
 
-```bash
-git clone https://github.com/genieinab0ttle/student-club-platform.git
-cd student-club-platform
-```
+The suite has 23 tests (`MeetingControllerTest`, `RoomRequestTest`, `MeetingCreatedEventTest`, `StudentClubBackendApplicationTests`). Important behaviour protected:
+- Successful meeting creation is saved and returned by GET.
+- Validation / business rules: past date, end time equal to start time are rejected; today is allowed (edge case).
+- Permissions: anonymous access, Members creating meetings, Club Heads approving rooms and other clubs' access are rejected.
+- Resilience: overlapping approvals return 409; two concurrent approvals confirm exactly one; duplicate submission creates one request; repeated cancellation is safe; a database failure does not publish a success event.
 
-The implemented prototype is available in main.
-
-## Database setup
-
-Start PostgreSQL and create a database named student_club.
-
-For example, replace YOUR_DB_USER and use the port of your PostgreSQL instance:
-
-```bash
-createdb -h localhost -p 5433 -U YOUR_DB_USER student_club
-```
-
-The backend reads its connection settings from environment variables:
-
-| Variable | Purpose | Default |
-|---|---|---|
-| DB_USERNAME | PostgreSQL username | Required |
-| DB_PASSWORD | PostgreSQL password | Empty |
-| DB_URL | JDBC connection URL | jdbc:postgresql://localhost:5433/student_club |
-
-An empty password works only if the local PostgreSQL authentication configuration permits it.
-
-Set credentials locally. Do not commit passwords.
-
-This project does not automatically load .env files.
-
-Hibernate uses ddl-auto=update to create or update the prototype schema. Production database migrations are outside this milestone.
-
-## Run the backend
-
-In a terminal, from the project root:
-
-```bash
-cd backend
-export DB_USERNAME=YOUR_DB_USER
-```
-
-If your PostgreSQL instance uses another port, set DB_URL:
-
-```bash
-export DB_URL=jdbc:postgresql://localhost:5432/student_club
-```
-
-If required, set DB_PASSWORD in your local environment.
-
-Then run:
-
-```bash
-bash mvnw spring-boot:run
-```
-
-The backend runs at:
-
-http://localhost:8080
-
-Keep this terminal running.
-
-On Windows PowerShell, set variables using:
-
-```powershell
-$env:DB_USERNAME="YOUR_DB_USER"
-```
-
-Then run:
-
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-## Run the frontend
-
-Open a second terminal, starting from the project root:
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Open:
-
-http://localhost:5173/
-
-Keep both frontend and backend terminals running.
-
-The backend currently permits this frontend origin through CORS. Use localhost:5173 rather than another hostname or port.
 
 ## API
 
-| Method | Endpoint | Behaviour |
+| Method | Endpoint | Role |
 |---|---|---|
-| POST | /api/meetings | Validates and saves a meeting |
-| GET | /api/meetings | Returns saved meetings |
+| GET | /api/auth/me | any signed-in user |
+| GET | /api/meetings?date= | Club Head, Member |
+| POST | /api/meetings | Club Head |
+| PUT | /api/meetings/{id} | Club Head |
+| POST | /api/meetings/{id}/cancel | Club Head |
+| GET | /api/rooms, /api/room-requests | all roles |
+| POST | /api/room-requests | Club Head |
+| POST | /api/room-requests/{id}/approve, /reject | Room Coordinator |
 
-A valid creation returns HTTP 201.
+## Architecture documentation
+- [Architecture overview and changes since Milestone 3](docs/architecture.md)
+- [Container diagram](docs/architecture/Winx_container_diagram_M4.png) · [Component diagram](docs/architecture/Winx_component_diagram_M4.png) · [Deployment diagram](docs/architecture/Winx_deployment_diagram_M4.png)
+- [ADRs](docs/adr/)
+- [Deployment](docs/deployment.md) · [Security plan](docs/security.md) · [Observability plan](docs/observability.md)
 
-Invalid required fields or a past meeting date return HTTP 400.
+## Known limitations
+- Interview reservations, announcements, budgets and expenses are not implemented yet.
+- Local deployment only over HTTP; a public deployment would need HTTPS.
+- Credentials are kept in page memory, so refreshing the page requires signing in again.
+- Accounts and rooms are prepared data; there is no admin screen to manage them.
+- One global scheduling lock: safe for one university, but would limit performance at large scale.
 
-Meeting fields:
+## Team contributions
 
-- id: generated identifier.
-- title: required nonblank text.
-- date: required date.
-- time: required time.
-- location: required nonblank text.
-
-## Run automated tests
-
-Start PostgreSQL first.
-
-Open a terminal in backend and set the same database environment variables used for the application.
-
-Run:
-
-```bash
-bash mvnw clean test
-```
-
-On Windows:
-
-```powershell
-.\mvnw.cmd clean test
-```
-
-The current suite contains:
-
-1. Successful meeting creation.
-2. Rejection of a blank title.
-3. Rejection of a past meeting date.
-4. Application context startup.
-
-The meeting tests use MockMvc and local PostgreSQL with transactional rollback. They are integration tests rather than isolated unit tests.
-
-No payment, messaging, or other external service is called.
-
-Verified result on 8 November 2026:
-
-Tests run: 4, Failures: 0, Errors: 0, Skipped: 0.
-BUILD SUCCESS.
-
-The successful creation test currently uses the fixed date 2026-11-27. Update it before running the suite after that date.
-
-## Manual verification
-
-The following checks passed on the team Mac:
-
-- A future meeting can be created.
-- The meeting remains after refreshing the page.
-- Previously stored meetings are displayed.
-- A past meeting date is rejected.
-- The same location can be used on different dates.
-
-Room booking conflict detection is not implemented.
-
-## Architecture
-
-The system follows a layered modular monolith design.
-
-The implemented Meetings feature uses:
-
-MeetingController → MeetingService → MeetingRepository → PostgreSQL
-
-- MeetingController handles HTTP requests and input validation.
-- MeetingService applies the date rule.
-- MeetingRepository provides persistence operations through Spring Data JPA.
-- Meeting is the persisted entity.
-
-Only the Meetings module is implemented. Other modules remain planned.
-
-See:
-
-- [Architecture diagrams](docs/architecture/README.md)
-- [ADR-001: Feature module boundaries](docs/adr/ADR-001-module-boundaries.md)
-- [ADR-002: Meeting repository](docs/adr/ADR-002-meeting-repository.md)
-
-## Troubleshooting
-
-### Port 8080 is already in use
-
-A previous backend instance may still be running. Stop that instance with Control+C in its terminal before restarting.
-
-### Database connection refused
-
-Check that PostgreSQL is running and DB_URL uses its actual port.
-
-### Database authentication failed
-
-Check DB_USERNAME, DB_PASSWORD, and the local PostgreSQL authentication settings.
-
-### Frontend launcher is blocked after copying the project
-
-Do not reuse node_modules from another computer. Remove only frontend/node_modules, then run npm ci again.
-
-### Unexpected old test classes
-
-Run bash mvnw clean test to rebuild generated classes.
+| Member | Contribution | Repository evidence |
+|---|---|---|
+| Arystanbek Bibinur | Accounts module: approved accounts, HTTP Basic + BCrypt login, three roles, role-based API access, demo accounts | [PR #4](https://github.com/genieinab0ttle/student-club-platform/pull/4) |
+| Kanatkyzy Aruna | Meeting management: end time, edit, cancel, schedule by date, club isolation, meeting events, H2 test setup, meeting tests | [PR #5](https://github.com/genieinab0ttle/student-club-platform/pull/5) |
+| Serik Aliya | Rooms module: room requests, coordinator approve / reject, overlap check with database lock, room release on meeting change, 11 room tests; MeetingCreated consumer | [PR #6](https://github.com/genieinab0ttle/student-club-platform/pull/6), [63896ea](https://github.com/genieinab0ttle/student-club-platform/commit/63896ea) |
+| Nuerjuma Ahemeili | Architecture documentation: container, component and deployment diagrams (M2–M4), ADR-002, ADR-003, ADR-004, security, observability and deployment docs, README | [PR #2](https://github.com/genieinab0ttle/student-club-platform/pull/2), [PR #7](https://github.com/genieinab0ttle/student-club-platform/pull/7) |
 
 ## AI disclosure
-
-ChatGPT assisted with local setup troubleshooting, implementation and test-evidence review, and drafting documentation, diagrams, and report text.
-
+AI tools assisted with setup troubleshooting, reviewing implementation and test evidence, and drafting documentation and diagrams.
 The team is responsible for verifying the material, making final decisions, and understanding and modifying every submitted part.

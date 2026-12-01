@@ -1,0 +1,52 @@
+<mxfile host="app.diagrams.net">
+  <diagram name="Container diagram" id="d">
+    <mxGraphModel dx="1331" dy="1022" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="1010" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="t" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=20;fontStyle=1;fontColor=#111111;" value="Container diagram (Milestone 4): Student Club Management Platform" vertex="1">
+          <mxGeometry height="36" width="900" x="150" y="10" as="geometry" />
+        </mxCell>
+        <mxCell id="p1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0b4884;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Club Head&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Person]" vertex="1">
+          <mxGeometry height="70" width="240" x="60" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0b4884;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Club Member&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Person]" vertex="1">
+          <mxGeometry height="70" width="240" x="480" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="p3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0b4884;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Room Coordinator&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Person]" vertex="1">
+          <mxGeometry height="70" width="240" x="900" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sys" parent="1" style="rounded=1;arcSize=2;html=1;fillColor=none;strokeColor=#666666;strokeWidth=2;dashed=1;dashPattern=8 6;align=left;verticalAlign=bottom;spacingLeft=14;spacingBottom=8;fontSize=13;fontColor=#555555;" value="Student Club Management Platform [Software system]" vertex="1">
+          <mxGeometry height="760" width="800" x="200" y="230" as="geometry" />
+        </mxCell>
+        <mxCell id="web" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1f77c9;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Web App&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Container: React + Vite, localhost:5173]&lt;br&gt;&lt;br&gt;Sign-in form, meeting form and list, schedule by date, room requests and coordinator decisions.&lt;br&gt;Never accesses the database directly." vertex="1">
+          <mxGeometry height="140" width="420" x="390" y="270" as="geometry" />
+        </mxCell>
+        <mxCell id="api" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1f77c9;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Backend API&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Container: Java 17, Spring Boot, localhost:8080]&lt;br&gt;&lt;br&gt;&lt;b&gt;Accounts&lt;/b&gt; – sign-in (HTTP Basic), roles, club membership&lt;br&gt;&lt;b&gt;Meetings&lt;/b&gt; – create, edit, cancel, view by date&lt;br&gt;&lt;b&gt;Rooms&lt;/b&gt; – room requests, approve / reject, conflict check&lt;br&gt;Each module: Controller → Service → Repository.&lt;br&gt;Modules talk through public services and Spring events." vertex="1">
+          <mxGeometry height="190" width="420" x="390" y="510" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1a5fa3;strokeColor=none;fontColor=#ffffff;fontSize=12;arcSize=8;" value="&lt;b&gt;&lt;font style=&quot;font-size:15px&quot;&gt;Database&lt;/font&gt;&lt;/b&gt;&lt;br&gt;[Container: PostgreSQL 16]&lt;br&gt;&lt;br&gt;Tables: app_users, meetings, rooms, room_requests, scheduling_guard" vertex="1">
+          <mxGeometry height="120" width="420" x="390" y="800" as="geometry" />
+        </mxCell>
+        <mxCell id="leg" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;align=left;verticalAlign=top;spacing=10;arcSize=6;" value="&lt;b&gt;Legend&lt;/b&gt;&lt;br&gt;Dark blue: people. Blue: containers.&lt;br&gt;Arrows: implemented communication.&lt;br&gt;&lt;br&gt;&lt;b&gt;Planned (not implemented):&lt;/b&gt; interviews,&lt;br&gt;announcements, budgets and expenses,&lt;br&gt;HTTPS public deployment." vertex="1">
+          <mxGeometry height="150" width="320" x="1030" y="820" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="p1" style="endArrow=block;endFill=1;html=1;rounded=0;strokeColor=#444444;strokeWidth=2;fontSize=11;fontColor=#222222;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.1;entryY=0;" target="web" value="Manages meetings,&lt;br&gt;requests rooms&lt;br&gt;&lt;i&gt;[HTTP]&lt;/i&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="p2" style="endArrow=block;endFill=1;html=1;rounded=0;strokeColor=#444444;strokeWidth=2;fontSize=11;fontColor=#222222;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="web" value="Views club schedule&lt;br&gt;&lt;i&gt;[HTTP]&lt;/i&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="p3" style="endArrow=block;endFill=1;html=1;rounded=0;strokeColor=#444444;strokeWidth=2;fontSize=11;fontColor=#222222;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.9;entryY=0;" target="web" value="Approves / rejects&lt;br&gt;room requests&lt;br&gt;&lt;i&gt;[HTTP]&lt;/i&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="web" style="endArrow=block;endFill=1;html=1;rounded=0;strokeColor=#444444;strokeWidth=2;fontSize=11;fontColor=#222222;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="api" value="Calls REST API&lt;br&gt;&lt;i&gt;[JSON / HTTP + HTTP Basic]&lt;/i&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="api" style="endArrow=block;endFill=1;html=1;rounded=0;strokeColor=#444444;strokeWidth=2;fontSize=11;fontColor=#222222;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="db" value="Reads and writes&lt;br&gt;&lt;i&gt;[JDBC, Spring Data JPA]&lt;/i&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
