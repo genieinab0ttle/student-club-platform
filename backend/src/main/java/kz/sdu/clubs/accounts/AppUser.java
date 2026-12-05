@@ -24,7 +24,7 @@ public class AppUser {
     private Role role;
 
     // For this preview, a head or member belongs to one club.
-    // A room coordinator does not need club membership.
+    // Coordinator, candidate and finance accounts do not need club membership.
     private String clubCode;
 
     protected AppUser() {

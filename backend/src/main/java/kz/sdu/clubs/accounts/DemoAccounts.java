@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
+@org.springframework.core.annotation.Order(10)
 @ConditionalOnProperty(
     name = "demo.accounts.enabled",
     havingValue = "true"
@@ -35,6 +36,11 @@ public class DemoAccounts implements CommandLineRunner {
     @Value("${demo.accounts.coordinator-password}")
     private String coordinatorPassword;
 
+    @Value("${demo.accounts.candidate-email:candidate@sdu.edu.kz}") private String candidateEmail;
+    @Value("${demo.accounts.candidate-password:}") private String candidatePassword;
+    @Value("${demo.accounts.finance-email:finance@sdu.edu.kz}") private String financeEmail;
+    @Value("${demo.accounts.finance-password:}") private String financePassword;
+
     public DemoAccounts(
             AppUserRepository repository,
             PasswordEncoder encoder
@@ -60,6 +66,8 @@ public class DemoAccounts implements CommandLineRunner {
             coordinatorEmail, coordinatorPassword,
             "Room Coordinator", Role.ROOM_COORDINATOR, null
         );
+        if (!candidatePassword.isBlank()) addAccount(candidateEmail,candidatePassword,"Club Candidate",Role.CANDIDATE,null);
+        if (!financePassword.isBlank()) addAccount(financeEmail,financePassword,"Finance Staff",Role.FINANCE_STAFF,null);
     }
 
     private void addAccount(
