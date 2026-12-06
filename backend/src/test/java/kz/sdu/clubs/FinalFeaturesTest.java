@@ -111,7 +111,7 @@ class FinalFeaturesTest {
       LocalDate.now().plusDays(1),
       LocalTime.of(15, 0),
       LocalTime.of(15, 30),
-      "h01",
+      "Online",
       "head@final.local"
     );
   }
@@ -195,7 +195,7 @@ class FinalFeaturesTest {
         LocalDate.now().plusDays(1),
         LocalTime.NOON,
         LocalTime.NOON,
-        "h01",
+        "Online",
         "head@final.local"
       )
     );

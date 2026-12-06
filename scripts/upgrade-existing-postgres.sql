@@ -1,9 +1,16 @@
--- Run once against an EXISTING student_club database before starting this branch.
--- Back up your database first. New/empty databases do not need this script.
+-- Existing databases only. Take a backup, then run this script before starting the new backend.
+-- Fresh databases get the new tables/columns from Hibernate and do not need this script.
 BEGIN;
-ALTER TABLE IF EXISTS meetings ADD COLUMN IF NOT EXISTS version BIGINT DEFAULT 0;
-UPDATE meetings SET version = 0 WHERE version IS NULL;
-ALTER TABLE IF EXISTS app_users DROP CONSTRAINT IF EXISTS app_users_role_check;
-ALTER TABLE IF EXISTS app_users ADD CONSTRAINT app_users_role_check
- CHECK (role IN ('CLUB_HEAD','MEMBER','ROOM_COORDINATOR','CANDIDATE','FINANCE_STAFF'));
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS version BIGINT DEFAULT 0;
+UPDATE meetings SET version=0 WHERE version IS NULL;
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS audience VARCHAR(30) DEFAULT 'CLUB_ONLY';
+ALTER TABLE meetings ADD COLUMN IF NOT EXISTS capacity INTEGER DEFAULT 20;
+UPDATE meetings SET audience='CLUB_ONLY' WHERE audience IS NULL;
+UPDATE meetings SET capacity=20 WHERE capacity IS NULL;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS capacity INTEGER;
+UPDATE rooms SET capacity=CASE name WHEN 'g108' THEN 40 WHEN 'h02' THEN 20 ELSE 30 END WHERE capacity IS NULL;
+ALTER TABLE IF EXISTS interview_slots ADD COLUMN IF NOT EXISTS meeting_id BIGINT;
+ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check;
+ALTER TABLE app_users ADD CONSTRAINT app_users_role_check
+ CHECK (role IN ('CLUB_HEAD','MEMBER','ROOM_COORDINATOR','CANDIDATE','FINANCE_STAFF','STUDENT'));
 COMMIT;

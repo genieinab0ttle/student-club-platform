@@ -84,6 +84,8 @@ public class SecurityConfig {
                     .hasRole("CLUB_HEAD")
                 .requestMatchers(HttpMethod.GET, "/api/rooms", "/api/room-requests")
                     .hasAnyRole("CLUB_HEAD", "MEMBER", "ROOM_COORDINATOR")
+                .requestMatchers("/api/room-requests/meetings", "/api/room-requests/meetings/**").hasRole("CLUB_HEAD")
+                .requestMatchers("/api/events", "/api/events/**").hasAnyRole("STUDENT","MEMBER","CANDIDATE","CLUB_HEAD")
                 .requestMatchers(HttpMethod.POST, "/api/room-requests")
                     .hasRole("CLUB_HEAD")
                 .requestMatchers(HttpMethod.POST, "/api/room-requests/*/approve", "/api/room-requests/*/reject")
