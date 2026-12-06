@@ -43,6 +43,9 @@ Open http://localhost:5173. Use your chosen demo password with:
 | coordinator@sdu.edu.kz | Room coordinator |
 | candidate@sdu.edu.kz | Candidate |
 | finance@sdu.edu.kz | Finance staff |
+| student@sdu.edu.kz | Student |
+| secondstudent@sdu.edu.kz | Second student (isolated demo only) |
+| roboticshead@sdu.edu.kz | Robotics head (isolated demo only) |
 
 If you previously exported custom `DEMO_*_EMAIL` values, those override the defaults. Use a private browser window or sign out to switch roles. Credentials remain in frontend memory and are cleared by a page reload.
 
@@ -57,7 +60,7 @@ createdb --owner=winx_app student_club
 
 These commands use your local PostgreSQL administrator connection. For a server on port 5433, add `-h localhost -p 5433 -U YOUR_ADMIN_USER` to each command. Set `DB_USERNAME=winx_app` and enter the password you chose. Do not recreate an existing database.
 
- Existing database users should take a backup and run `scripts/upgrade-existing-postgres.sql` once before starting this branch. It adds missing meeting versions and allows the five account roles. Example for Bibinur's existing setup:
+ Existing database users should take a backup and run `scripts/upgrade-existing-postgres.sql` once before starting this branch. It adds meeting versions, audience/capacity, room capacity, an interview booking link and the six account roles. Existing draft/legacy room text is not treated as approval. Example for Bibinur's existing setup:
 
 ```bash
 /opt/homebrew/opt/postgresql@16/bin/psql -h localhost -p 5433 -U imbibka -d student_club -f scripts/upgrade-existing-postgres.sql
@@ -74,7 +77,7 @@ export DEMO_ACCOUNTS_ENABLED=true
 read -r -s 'DEMO_PASSWORD?Choose demo account password: '; export DEMO_PASSWORD; echo
 export DEMO_HEAD_PASSWORD="$DEMO_PASSWORD" DEMO_MEMBER_PASSWORD="$DEMO_PASSWORD"
 export DEMO_COORDINATOR_PASSWORD="$DEMO_PASSWORD" DEMO_CANDIDATE_PASSWORD="$DEMO_PASSWORD"
-export DEMO_FINANCE_PASSWORD="$DEMO_PASSWORD"
+export DEMO_FINANCE_PASSWORD="$DEMO_PASSWORD" DEMO_STUDENT_PASSWORD="$DEMO_PASSWORD"
 cd backend
 bash mvnw spring-boot:run
 ```
@@ -102,13 +105,21 @@ npm run lint
 
 Read the actual Maven summary; never present a previous run as the current result. Test reports are in `backend/target/surefire-reports/`.
 
-## 5. Suggested five-minute review
+## 5. Suggested review
 
-1. Head creates a meeting and requests a room.
-2. Coordinator approves it; a conflicting approval is rejected.
-3. Member sees the meeting and announcement but cannot edit them.
-4. Head creates an interview; candidate reserves and releases it.
-5. Finance assigns an allocation; head records an expense and the balance changes.
-6. Run the automated tests and explain one failure/permission test.
+1. Head creates a PUBLIC event with capacity and requests a room in the same form.
+2. Student signs in: the pending event is absent.
+3. Coordinator approves it; student refreshes and sees the event with the confirmed room.
+4. Student reserves a place and sees the reservation reference. Repeating the request does not use another seat.
+5. Fill capacity, join the waiting list from another student account, cancel a confirmed reservation and refresh the waiting account: it is promoted.
+6. Head opens Participants; another head/student cannot read the roster.
+7. Member sees approved own-club private meetings; a general student does not.
+8. Head reschedules: old registrations close and room approval is required again.
+9. Show an interview within an approved booking or an online interview, and the budget records.
+10. Run the tests and explain one permission/concurrency case.
 
 A test failure or unavailable backend must be fixed before the defense. A successful frontend build alone does not verify the database workflows.
+
+## PostgreSQL upgrade notes
+
+Run `scripts/upgrade-existing-postgres.sql` from the repository root against an existing database before the new backend. Start the normal profile after upgrading so Hibernate creates the event-registration table. Old physical interview slots with no booking link are not available to candidates: cancel/recreate them with an approved booking or choose Online. Prepared Student accounts in persistent mode require `DEMO_STUDENT_PASSWORD`; the second student/Robotics head examples are seeded only in the isolated demo.

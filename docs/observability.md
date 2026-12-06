@@ -42,3 +42,9 @@ The coordinator approves two overlapping requests for the same room → the seco
 Database exceptions from the new REST controllers produce an ERROR log and a generic HTTP 503 message through `ApiErrors`. Reservation conflicts return HTTP 409. Announcements, interview reservations and expense creation do not yet have a complete audit trail.
 
 Planned additions: log interview reservation accepted/rejected using slot ID and outcome (without credentials); count rejected interview reservations and HTTP 5xx responses per minute. An administrator should investigate repeated 503 responses using the backend ERROR log. These counters/alerts are a plan, not an installed monitoring platform.
+
+## Event registration revision
+
+Implemented INFO logs: event reservation recorded (event ID, registration ID, status); cancellation; waiting-list promotion; organizer change closing registrations. Names, passwords, Authorization headers and ticket codes are not logged by these messages.
+
+Useful planned counters: confirmed reservations per event, rejected/failed reservation requests per minute and waiting-list length. Existing API counts show event occupancy; there is no automatic alerting platform. Staff can investigate errors through backend logs and the head can inspect participant status. A waiting student must refresh the UI to see promotion; no email delivery is claimed.
