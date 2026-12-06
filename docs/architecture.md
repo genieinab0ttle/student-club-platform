@@ -1,3 +1,5 @@
+> Historical Milestone 4 baseline. For the current branch, see [current architecture](final-architecture.md) and [current business rules](final-review.md).
+
 # Architecture (Milestone 4)
 
 Style: layered **modular monolith** – one React frontend, one Spring Boot backend, one PostgreSQL database.

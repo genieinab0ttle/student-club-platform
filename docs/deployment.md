@@ -1,3 +1,5 @@
+> Earlier Milestone 4 setup. Use [current local setup](final-local-demo.md) for the six-role event-registration version.
+
 # Deployment (Option B: reproducible local deployment)
 
 Everything runs on one machine: React (Vite) on port 5173, Spring Boot on port 8080, PostgreSQL on port 5432 or 5433.
