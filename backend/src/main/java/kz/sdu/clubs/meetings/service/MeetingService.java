@@ -146,7 +146,6 @@ public class MeetingService {
     fill(m, input);
     Meeting saved = repository.saveAndFlush(m);
     if (changed) publisher.publishEvent(new MeetingScheduleChanged(id));
-    publisher.publishEvent(new MeetingCapacityChanged(id));
     return saved;
   }
 

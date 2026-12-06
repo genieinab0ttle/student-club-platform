@@ -52,16 +52,15 @@ Use the password you chose with:
 - head@sdu.edu.kz — Winx head
 - member@sdu.edu.kz — Winx member
 - coordinator@sdu.edu.kz — university room staff
-- candidate@sdu.edu.kz — recruitment candidate
 - finance@sdu.edu.kz — financial staff
-- secondstudent@sdu.edu.kz — another student for testing the waitlist
+- secondstudent@sdu.edu.kz — optional second student to test a full event
 - roboticshead@sdu.edu.kz — another club head
 
 This uses a separate temporary H2 database. Your PostgreSQL data is not touched. Restarting resets demo data. Existing-server port conflicts must be resolved by stopping your earlier backend/frontend before starting another copy.
 
 ## What to try
 
-Student sees approved public events from Winx and Robotics, not private or pending activities. Head creates an event with audience, capacity and selected room using Save and request approval. Coordinator decides. Student refreshes, reserves a place and sees a ticket reference; a full event offers a waiting list. Cancellation promotes the first waiting student. Head sees their own event's participants. Members also see their club's approved private meetings. Changing a room/time requires approval again and closes previous reservations.
+Student sees approved public events from Winx and Robotics, not private or pending activities. Head creates an event with audience, capacity and selected room using Save and request approval. Coordinator decides. Student refreshes, clicks Register. When full, registration closes; cancelling frees a place. No tickets/codes or waiting list. Head sees their own event's participants. Members also see their club's approved private meetings. Changing a room/time requires approval again and closes previous reservations.
 
 The plain interface is retained. Backend permissions enforce these rules even for direct requests. Interviews in university rooms require an approved own-club booking covering their date/time; Online uses no room.
 
@@ -72,7 +71,7 @@ cd backend
 bash mvnw clean test
 ```
 
-58 tests. Read the current result before presenting. Setup and business explanations: docs/final-local-demo.md and docs/final-review.md. Current diagrams: docs/final-architecture.md.
+58 small test cases across the application; at least four are required. Explain four main scenarios in the defense. Read the current result before presenting. Setup and business explanations: docs/final-local-demo.md and docs/final-review.md. Current diagrams: docs/final-architecture.md.
 
 ## Git
 
@@ -89,3 +88,17 @@ git push -u origin feature/final-platform
 Do not force-push or merge main without checking with the team. New commits are AI-assisted; contribution evidence should describe actual work.
 
 For a persistent PostgreSQL run, follow docs/final-local-demo.md and upgrade an existing database with scripts/upgrade-existing-postgres.sql before startup. This is not needed for the H2 demo.
+
+## Показать сохранение в базу
+
+В обычном режиме приложение сохраняет данные в PostgreSQL. Демо-команда выше использует временную H2, поэтому её записи не появятся в PostgreSQL. Для защиты с PostgreSQL смотри docs/final-local-demo.md. В pgAdmin/DBeaver можно открыть Query Tool и выполнить scripts/show-project-data.sql: он показывает встречи, заявки и регистрации. Собственной админ-панели сайта нет.
+
+## Four core tests for the defense
+
+From the repository root:
+
+```bash
+bash scripts/test-core.sh
+```
+
+This runs exactly four existing cases: successful approval/registration integration, invalid past date, adjacent room times (edge case), and concurrent last-place registration (resilience). The full 58-case suite is still available with `cd backend` then `bash mvnw test`. There are not 58 features to demonstrate.

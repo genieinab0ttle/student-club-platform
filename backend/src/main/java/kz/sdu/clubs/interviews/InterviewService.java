@@ -44,7 +44,7 @@ public class InterviewService {
     boolean cancelled,
     boolean available,
     boolean mine,
-    String candidateEmail
+    String studentEmail
   ) {}
 
   private boolean upcoming(InterviewSlot s) {
@@ -91,13 +91,13 @@ public class InterviewService {
 
   @Transactional(readOnly = true)
   public List<View> list(String email) {
-    AppUser u = access.require(email, Role.CLUB_HEAD, Role.CANDIDATE);
+    AppUser u = access.require(email, Role.CLUB_HEAD, Role.STUDENT);
     return repository
       .findAllByOrderBySlotDateAscStartTimeAsc()
       .stream()
       .filter(
         s ->
-          u.getRole() == Role.CANDIDATE ||
+          u.getRole() == Role.STUDENT ||
           Objects.equals(s.getClubCode(), access.club(u))
       )
       .filter(
@@ -202,7 +202,7 @@ public class InterviewService {
   }
 
   public View reserve(Long id, String email) {
-    AppUser u = access.require(email, Role.CANDIDATE);
+    AppUser u = access.require(email, Role.STUDENT);
     schedulingLock.acquire();
     InterviewSlot s = locked(id);
     if (
@@ -221,7 +221,7 @@ public class InterviewService {
   }
 
   public View release(Long id, String email) {
-    AppUser u = access.require(email, Role.CANDIDATE);
+    AppUser u = access.require(email, Role.STUDENT);
     InterviewSlot s = locked(id);
     if (
       s.getReservedBy() != null && !Objects.equals(s.getReservedBy(), email)

@@ -381,19 +381,9 @@ footer {
     gap: 18px;
   }
 }
-.ticket-code {
-  display: inline-block;
-  max-width: 180px;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-}
 .status-confirmed {
   background: #e9f3eb;
   color: #3d6748;
-}
-.status-waitlisted {
-  background: #fff3d9;
-  color: #84652b;
 }
 .status-cancelled_by_organizer {
   background: #f8eaea;

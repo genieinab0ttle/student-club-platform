@@ -2,7 +2,6 @@ package kz.sdu.clubs.events;
 
 import jakarta.persistence.*;
 import java.time.*;
-import java.util.UUID;
 
 @Entity
 @Table(
@@ -26,9 +25,6 @@ public class EventRegistration {
 
   @Column(nullable = false)
   private String studentName;
-
-  @Column(nullable = false, unique = true)
-  private String ticketCode = UUID.randomUUID().toString();
 
   @Enumerated(EnumType.STRING)
   @Column(nullable = false)
@@ -73,7 +69,6 @@ public class EventRegistration {
     endTime = end;
     roomName = room;
     requestedAt = Instant.now();
-    ticketCode = UUID.randomUUID().toString();
   }
 
   public Long getId() {
@@ -90,10 +85,6 @@ public class EventRegistration {
 
   public String getStudentName() {
     return studentName;
-  }
-
-  public String getTicketCode() {
-    return ticketCode;
   }
 
   public RegistrationStatus getStatus() {

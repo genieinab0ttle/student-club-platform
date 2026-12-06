@@ -61,21 +61,15 @@ class FinalFeaturesTest {
     );
     users.save(
       new AppUser(
-        "candidate@final.local",
+        "student@final.local",
         "unused",
-        "Candidate",
-        Role.CANDIDATE,
+        "Student",
+        Role.STUDENT,
         null
       )
     );
     users.save(
-      new AppUser(
-        "second@final.local",
-        "unused",
-        "Second",
-        Role.CANDIDATE,
-        null
-      )
+      new AppUser("second@final.local", "unused", "Second", Role.STUDENT, null)
     );
     users.save(
       new AppUser(
@@ -98,7 +92,7 @@ class FinalFeaturesTest {
       "head",
       "other",
       "member",
-      "candidate",
+      "student",
       "second",
       "finance",
     })
@@ -147,20 +141,20 @@ class FinalFeaturesTest {
   @Test
   void duplicateReservationIsIdempotentAndReleaseMakesSlotAvailable() {
     Long id = slot().id();
-    interviews.reserve(id, "candidate@final.local");
-    interviews.reserve(id, "candidate@final.local");
-    assertTrue(interviews.list("candidate@final.local").get(0).mine());
+    interviews.reserve(id, "student@final.local");
+    interviews.reserve(id, "student@final.local");
+    assertTrue(interviews.list("student@final.local").get(0).mine());
     assertThrows(ResponseStatusException.class, () ->
       interviews.reserve(id, "second@final.local")
     );
-    interviews.release(id, "candidate@final.local");
+    interviews.release(id, "student@final.local");
     assertTrue(interviews.reserve(id, "second@final.local").mine());
   }
 
   @Test
-  void anotherCandidateCannotCancelReservation() {
+  void anotherStudentCannotCancelReservation() {
     Long id = slot().id();
-    interviews.reserve(id, "candidate@final.local");
+    interviews.reserve(id, "student@final.local");
     assertEquals(
       403,
       assertThrows(ResponseStatusException.class, () ->
@@ -169,8 +163,8 @@ class FinalFeaturesTest {
         .getStatusCode()
         .value()
     );
-    assertTrue(interviews.list("candidate@final.local").get(0).mine());
-    assertNull(interviews.list("second@final.local").get(0).candidateEmail());
+    assertTrue(interviews.list("student@final.local").get(0).mine());
+    assertNull(interviews.list("second@final.local").get(0).studentEmail());
   }
 
   @Test
@@ -180,7 +174,7 @@ class FinalFeaturesTest {
     assertEquals(
       409,
       assertThrows(ResponseStatusException.class, () ->
-        interviews.reserve(id, "candidate@final.local")
+        interviews.reserve(id, "student@final.local")
       )
         .getStatusCode()
         .value()
@@ -209,7 +203,7 @@ class FinalFeaturesTest {
     var start = new CountDownLatch(1);
     try {
       Callable<Boolean> first = () ->
-        reserveAfter(start, id, "candidate@final.local");
+        reserveAfter(start, id, "student@final.local");
       Callable<Boolean> second = () ->
         reserveAfter(start, id, "second@final.local");
       var a = pool.submit(first);
