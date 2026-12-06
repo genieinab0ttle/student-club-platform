@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-  Users["Club head · member · coordinator · candidate · student · finance"] --> UI["React / Vite web client"]
+  Users["Club head · member · coordinator · student · finance"] --> UI["React / Vite web client"]
   UI -->|"HTTP JSON + explicit credentials, local demo"| API["Spring Boot modular monolith"]
   API -->|"JPA / JDBC"| DB[("PostgreSQL 16")]
 ```
@@ -27,7 +27,7 @@ flowchart TD
   Repositories --> DB[("PostgreSQL")]
 ```
 
-Interviews lock the chosen slot row before reservation/release/cancellation; physical slots refer to an approved room booking. Event registration and cancellation use the shared scheduling guard, together with room approval and rescheduling, to protect capacity and visibility. Event/student uniqueness prevents duplicate registration rows. Rooms use the existing shared scheduling guard to serialize approval and invalidation. Both checks and changes run in a transaction. These prevent check-then-write races; frontend button disabling alone would not protect data.
+Interviews lock the chosen slot row before reservation/release/cancellation; physical slots refer to an approved room booking. Event registration and cancellation use the shared scheduling guard, together with room approval and rescheduling, to protect capacity and visibility. Event/student uniqueness prevents duplicate registration rows. Full events reject additional registration; no ticket code or waiting list is used. Rooms use the existing shared scheduling guard to serialize approval and invalidation. Both checks and changes run in a transaction. These prevent check-then-write races; frontend button disabling alone would not protect data.
 
 ## Deployment
 
@@ -47,7 +47,7 @@ PostgreSQL and H2 are alternatives, not two simultaneous data stores. H2 is a co
 
 | Change | Why | Requirement / quality attribute |
 |---|---|---|
-| Add candidate, finance and student roles | Implement planned interview and finance workflows | Authorization and original functional scope |
+| Add student and finance roles | Implement planned interview and finance workflows | Authorization and original functional scope |
 | Add announcements, interview slots, expenses and event reservations | Complete the proposed club platform beyond meeting/room workflow | Club communication, recruitment and finance requirements |
 | Lock interview slot while reserving | Two requests must not both claim the same slot | Consistency under concurrency |
 | Use decimal financial records | Avoid floating-point rounding errors | Correct financial summaries |
@@ -58,4 +58,4 @@ See [final-review.md](final-review.md) for rules and limitations and [ADRs](adr/
 
 ## Approval and publication revision
 
-A meeting carries audience (PUBLIC / CLUB_ONLY) and capacity. RoomApprovalQuery is the read-only boundary used by Meetings and Events to check approved bookings; it does not depend on MeetingService, avoiding a constructor cycle. Events orchestrates public/member visibility, tickets, cancellation, FIFO promotion and private rosters. Normal Spring event listeners close event registrations and linked physical interviews on cancellation/rescheduling in the same transaction. A public event is published by approval; no background publisher or broker is claimed. See ADR-008.
+A meeting carries audience (PUBLIC / CLUB_ONLY) and capacity. RoomApprovalQuery is the read-only boundary used by Meetings and Events to check approved bookings; it does not depend on MeetingService, avoiding a constructor cycle. Events orchestrates public/member visibility, registration, capacity enforcement, cancellation and private rosters. Normal Spring event listeners close event registrations and linked physical interviews on cancellation/rescheduling in the same transaction. A public event is published by approval; no background publisher or broker is claimed. See ADR-008.

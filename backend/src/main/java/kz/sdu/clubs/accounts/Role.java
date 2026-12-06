@@ -1,2 +1,2 @@
 package kz.sdu.clubs.accounts;
-public enum Role { CLUB_HEAD, MEMBER, ROOM_COORDINATOR, CANDIDATE, FINANCE_STAFF, STUDENT }
+public enum Role { STUDENT, MEMBER, CLUB_HEAD, ROOM_COORDINATOR, FINANCE_STAFF }

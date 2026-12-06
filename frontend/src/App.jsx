@@ -11,13 +11,12 @@ const emptyData = {
   interviews: [],
   budget: null,
   events: [],
-  tickets: [],
+  registrations: [],
 };
 const roleNames = {
   CLUB_HEAD: "Club head",
   MEMBER: "Club member",
   ROOM_COORDINATOR: "Room coordinator",
-  CANDIDATE: "Candidate",
   FINANCE_STAFF: "Finance staff",
   STUDENT: "Student",
 };
@@ -25,8 +24,7 @@ const pages = {
   CLUB_HEAD: ["Meetings", "Announcements", "Interviews", "Budget"],
   MEMBER: ["Events", "Meetings", "Announcements"],
   ROOM_COORDINATOR: ["Room requests"],
-  CANDIDATE: ["Events", "Interviews"],
-  STUDENT: ["Events"],
+  STUDENT: ["Events", "Interviews"],
   FINANCE_STAFF: ["Budget"],
 };
 function today() {
@@ -84,7 +82,9 @@ function Field({ label, name, type = "text", value, min, step, maxLength }) {
 function Status({ value }) {
   return (
     <span className={`status status-${value.toLowerCase()}`}>
-      {value.replaceAll("_", " ").toLowerCase()}
+      {value === "CONFIRMED"
+        ? "Registered"
+        : value.replaceAll("_", " ").toLowerCase()}
     </span>
   );
 }
@@ -122,19 +122,16 @@ function App() {
           header = session.header;
         const member = ["CLUB_HEAD", "MEMBER"].includes(user.role);
         const roomAccess = member || user.role === "ROOM_COORDINATOR";
-        const interviewAccess = ["CLUB_HEAD", "CANDIDATE"].includes(user.role);
+        const interviewAccess = ["CLUB_HEAD", "STUDENT"].includes(user.role);
         const financialAccess = ["CLUB_HEAD", "FINANCE_STAFF"].includes(
           user.role,
         );
-        const eventAccess = [
-          "STUDENT",
-          "MEMBER",
-          "CANDIDATE",
-          "CLUB_HEAD",
-        ].includes(user.role);
+        const eventAccess = ["STUDENT", "MEMBER", "CLUB_HEAD"].includes(
+          user.role,
+        );
         const [
           events,
-          tickets,
+          registrations,
           clubs,
           meetings,
           rooms,
@@ -144,7 +141,7 @@ function App() {
           budget,
         ] = await Promise.all([
           eventAccess ? request("/events", header) : [],
-          eventAccess ? request("/events/my-reservations", header) : [],
+          eventAccess ? request("/events/my-registrations", header) : [],
           request("/clubs", header),
           member ? request("/meetings", header) : [],
           roomAccess ? request("/rooms", header) : [],
@@ -161,7 +158,7 @@ function App() {
         if (active)
           setData({
             events,
-            tickets,
+            registrations,
             clubs,
             meetings,
             rooms,
@@ -619,7 +616,6 @@ function App() {
                             <th>Name</th>
                             <th>Email</th>
                             <th>Status</th>
-                            <th>Waiting position</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -630,7 +626,6 @@ function App() {
                               <td>
                                 <Status value={row.status} />
                               </td>
-                              <td>{row.waitingPosition || "—"}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -743,8 +738,8 @@ function App() {
                     </button>
                   </div>
                   <p className="hint">
-                    Only approved upcoming events are shown. Club-only meetings
-                    are visible to members of that club.
+                    Only approved upcoming events are shown. Registration closes
+                    when all places are taken.
                   </p>
                   <label className="club-select">
                     Filter by club
@@ -767,9 +762,9 @@ function App() {
                           <th>Event</th>
                           <th>Club</th>
                           <th>Date / time</th>
-                          <th>Confirmed room</th>
+                          <th>Approved room</th>
                           <th>Places</th>
-                          <th>Reservation</th>
+                          <th>Registration</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -801,40 +796,27 @@ function App() {
                               <td>{item.confirmedRoom}</td>
                               <td>
                                 {item.availableSeats} of {item.capacity} free
-                                <small className="reservation-owner">
-                                  {item.waitingCount} waiting
-                                </small>
                               </td>
                               <td>
-                                {["CONFIRMED", "WAITLISTED"].includes(
-                                  item.myStatus,
-                                ) ? (
-                                  <>
-                                    <Status value={item.myStatus} />
-                                    {item.waitingPosition > 0 && (
-                                      <small className="reservation-owner">
-                                        Position {item.waitingPosition}
-                                      </small>
-                                    )}
-                                  </>
+                                {item.myStatus === "CONFIRMED" ? (
+                                  <span className="status status-confirmed">
+                                    Registered
+                                  </span>
                                 ) : (
                                   <button
-                                    disabled={busy}
+                                    disabled={busy || item.availableSeats === 0}
                                     onClick={() =>
                                       act(
-                                        `/events/${item.id}/reserve`,
+                                        `/events/${item.id}/register`,
                                         "POST",
                                         undefined,
-                                        (result) =>
-                                          result.status === "CONFIRMED"
-                                            ? "Your place is reserved. Your ticket is below."
-                                            : "Added to the waiting list. This is not a confirmed place.",
+                                        "You are registered for the event.",
                                       )
                                     }
                                   >
-                                    {item.availableSeats > 0
-                                      ? "Reserve a place"
-                                      : "Join waiting list"}
+                                    {item.availableSeats === 0
+                                      ? "Full"
+                                      : "Register"}
                                   </button>
                                 )}
                               </td>
@@ -850,13 +832,7 @@ function App() {
                   )}
                 </section>
                 <section className="section">
-                  <h2>My reservations</h2>
-                  <p className="hint">
-                    A waiting-list entry is not a ticket. If a place becomes
-                    free, the first waiting student is confirmed automatically.
-                    Press Refresh to see changes. Rescheduled or cancelled
-                    events require a new reservation.
-                  </p>
+                  <h2>My registrations</h2>
                   <div className="table-wrap">
                     <table>
                       <thead>
@@ -865,12 +841,11 @@ function App() {
                           <th>Date / time</th>
                           <th>Room</th>
                           <th>Status</th>
-                          <th>Ticket / waiting position</th>
                           <th>Action</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {data.tickets.map((item) => (
+                        {data.registrations.map((item) => (
                           <tr key={item.eventId}>
                             <td>{item.title}</td>
                             <td>
@@ -884,20 +859,7 @@ function App() {
                               <Status value={item.status} />
                             </td>
                             <td>
-                              {item.status === "CONFIRMED" ? (
-                                <code className="ticket-code">
-                                  {item.ticketCode}
-                                </code>
-                              ) : item.status === "WAITLISTED" ? (
-                                `Waiting position: ${item.waitingPosition}`
-                              ) : (
-                                "No valid ticket"
-                              )}
-                            </td>
-                            <td>
-                              {["CONFIRMED", "WAITLISTED"].includes(
-                                item.status,
-                              ) && (
+                              {item.status === "CONFIRMED" && (
                                 <button
                                   className="secondary"
                                   disabled={busy}
@@ -906,11 +868,11 @@ function App() {
                                       `/events/${item.eventId}/cancel`,
                                       "POST",
                                       undefined,
-                                      "Your reservation was cancelled.",
+                                      "Your registration was cancelled.",
                                     )
                                   }
                                 >
-                                  Cancel reservation
+                                  Cancel registration
                                 </button>
                               )}
                             </td>
@@ -919,9 +881,14 @@ function App() {
                       </tbody>
                     </table>
                   </div>
-                  {!data.tickets.length && (
-                    <Empty>You have no reservations.</Empty>
+                  {!data.registrations.length && (
+                    <Empty>You have no registrations.</Empty>
                   )}
+                  <p className="hint">
+                    Cancelling a registration frees a place. If the organizer
+                    changes the room or schedule, register again after the new
+                    approval.
+                  </p>
                 </section>
               </>
             )}
@@ -1052,7 +1019,7 @@ function App() {
                     <button disabled={busy}>Save slot</button>
                   </form>
                 )}
-                {role === "CANDIDATE" && (
+                {role === "STUDENT" && (
                   <p className="hint">
                     Choose an available slot. You can cancel your own
                     reservation.
@@ -1096,14 +1063,14 @@ function App() {
                                       : "UNAVAILABLE"
                               }
                             />
-                            {isHead && item.candidateEmail && (
+                            {isHead && item.studentEmail && (
                               <small className="reservation-owner">
-                                {item.candidateEmail}
+                                {item.studentEmail}
                               </small>
                             )}
                           </td>
                           <td>
-                            {role === "CANDIDATE" && item.available && (
+                            {role === "STUDENT" && item.available && (
                               <button
                                 disabled={busy}
                                 onClick={() =>
@@ -1118,7 +1085,7 @@ function App() {
                                 Reserve
                               </button>
                             )}
-                            {role === "CANDIDATE" && item.mine && (
+                            {role === "STUDENT" && item.mine && (
                               <button
                                 className="secondary"
                                 disabled={busy}

@@ -45,6 +45,6 @@ Planned additions: log interview reservation accepted/rejected using slot ID and
 
 ## Event registration revision
 
-Implemented INFO logs: event reservation recorded (event ID, registration ID, status); cancellation; waiting-list promotion; organizer change closing registrations. Names, passwords, Authorization headers and ticket codes are not logged by these messages.
+Implemented INFO logs: event registration recorded (event ID, registration ID); cancellation; organizer change closing registrations. Names, passwords, Authorization headers  are not logged by these messages.
 
-Useful planned counters: confirmed reservations per event, rejected/failed reservation requests per minute and waiting-list length. Existing API counts show event occupancy; there is no automatic alerting platform. Staff can investigate errors through backend logs and the head can inspect participant status. A waiting student must refresh the UI to see promotion; no email delivery is claimed.
+Useful planned counters: confirmed reservations per event, rejected/failed reservation requests per minute. Existing API counts show event occupancy; there is no automatic alerting platform. Staff can investigate errors through backend logs and the head can inspect participant status. Students refresh the UI to see changes by another user; no email delivery is claimed.

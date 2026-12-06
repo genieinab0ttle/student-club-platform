@@ -19,8 +19,8 @@ public class EventController {
     return service.available(p.getName());
   }
 
-  @GetMapping("/my-reservations")
-  public List<EventService.TicketView> mine(Principal p) {
+  @GetMapping("/my-registrations")
+  public List<EventService.RegistrationView> mine(Principal p) {
     return service.mine(p.getName());
   }
 
@@ -32,13 +32,19 @@ public class EventController {
     return service.participants(id, p.getName());
   }
 
-  @PostMapping("/{id}/reserve")
-  public EventService.TicketView reserve(@PathVariable Long id, Principal p) {
-    return service.reserve(id, p.getName());
+  @PostMapping("/{id}/register")
+  public EventService.RegistrationView register(
+    @PathVariable Long id,
+    Principal p
+  ) {
+    return service.register(id, p.getName());
   }
 
   @PostMapping("/{id}/cancel")
-  public EventService.TicketView cancel(@PathVariable Long id, Principal p) {
+  public EventService.RegistrationView cancel(
+    @PathVariable Long id,
+    Principal p
+  ) {
     return service.cancel(id, p.getName());
   }
 }

@@ -50,40 +50,29 @@ public class EventService {
     LocalTime endTime,
     String confirmedRoom,
     int capacity,
-    int reservedCount,
+    int registeredCount,
     int availableSeats,
-    int waitingCount,
-    RegistrationStatus myStatus,
-    int waitingPosition
+    RegistrationStatus myStatus
   ) {}
 
-  public record TicketView(
+  public record RegistrationView(
     Long eventId,
     String title,
     LocalDate date,
     LocalTime time,
     LocalTime endTime,
     String confirmedRoom,
-    String ticketCode,
-    RegistrationStatus status,
-    int waitingPosition
+    RegistrationStatus status
   ) {}
 
   public record Participant(
     String name,
     String email,
-    RegistrationStatus status,
-    int waitingPosition
+    RegistrationStatus status
   ) {}
 
   private AppUser student(String email) {
-    return access.require(
-      email,
-      Role.STUDENT,
-      Role.MEMBER,
-      Role.CANDIDATE,
-      Role.CLUB_HEAD
-    );
+    return access.require(email, Role.STUDENT, Role.MEMBER, Role.CLUB_HEAD);
   }
 
   private boolean canAttend(Meeting m, AppUser u) {
@@ -94,15 +83,11 @@ public class EventService {
     );
   }
 
-  private boolean upcoming(Meeting m) {
-    return LocalDateTime.of(m.getDate(), m.getTime()).isAfter(
-      LocalDateTime.now()
-    );
-  }
-
   private boolean open(Meeting m) {
     return (
-      "ACTIVE".equals(m.getStatus()) && upcoming(m) && approvals.isApproved(m)
+      "ACTIVE".equals(m.getStatus()) &&
+      LocalDateTime.of(m.getDate(), m.getTime()).isAfter(LocalDateTime.now()) &&
+      approvals.isApproved(m)
     );
   }
 
@@ -110,54 +95,29 @@ public class EventService {
     return registrations.findByMeetingIdOrderByRequestedAtAscIdAsc(id);
   }
 
-  private boolean active(EventRegistration r) {
-    return (
-      r.getStatus() == RegistrationStatus.CONFIRMED ||
-      r.getStatus() == RegistrationStatus.WAITLISTED
-    );
-  }
-
-  private int confirmed(List<EventRegistration> rows) {
-    return (int) rows
+  private int count(Long id) {
+    return (int) rows(id)
       .stream()
       .filter(r -> r.getStatus() == RegistrationStatus.CONFIRMED)
       .count();
   }
 
-  private int position(EventRegistration r, List<EventRegistration> rows) {
-    if (r.getStatus() != RegistrationStatus.WAITLISTED) return 0;
-    var waiting = rows
-      .stream()
-      .filter(row -> row.getStatus() == RegistrationStatus.WAITLISTED)
-      .toList();
-    for (int i = 0; i < waiting.size(); i++) if (
-      Objects.equals(waiting.get(i).getId(), r.getId())
-    ) return i + 1;
-    return 0;
-  }
-
-  private TicketView ticket(EventRegistration r) {
-    return new TicketView(
+  private RegistrationView view(EventRegistration r) {
+    return new RegistrationView(
       r.getMeetingId(),
       r.getEventTitle(),
       r.getEventDate(),
       r.getStartTime(),
       r.getEndTime(),
       r.getRoomName(),
-      r.getTicketCode(),
-      r.getStatus(),
-      position(r, rows(r.getMeetingId()))
+      r.getStatus()
     );
   }
 
   private EventView view(Meeting m, String email) {
     var room = approvals.approved(m.getId()).orElseThrow();
-    var rows = rows(m.getId());
-    int count = confirmed(rows);
-    var mine = rows
-      .stream()
-      .filter(r -> r.getStudentEmail().equals(email))
-      .findFirst();
+    int count = count(m.getId());
+    var own = registrations.findByMeetingIdAndStudentEmail(m.getId(), email);
     return new EventView(
       m.getId(),
       m.getTitle(),
@@ -170,12 +130,7 @@ public class EventService {
       m.getCapacity(),
       count,
       Math.max(0, m.getCapacity() - count),
-      (int) rows
-        .stream()
-        .filter(r -> r.getStatus() == RegistrationStatus.WAITLISTED)
-        .count(),
-      mine.map(EventRegistration::getStatus).orElse(null),
-      mine.map(r -> position(r, rows)).orElse(0)
+      own.map(EventRegistration::getStatus).orElse(null)
     );
   }
 
@@ -194,16 +149,16 @@ public class EventService {
   }
 
   @Transactional(readOnly = true)
-  public List<TicketView> mine(String email) {
+  public List<RegistrationView> mine(String email) {
     student(email);
     return registrations
       .findByStudentEmailOrderByRequestedAtDesc(email)
       .stream()
-      .map(this::ticket)
+      .map(this::view)
       .toList();
   }
 
-  public TicketView reserve(Long id, String email) {
+  public RegistrationView register(Long id, String email) {
     AppUser u = student(email);
     lock.acquire();
     Meeting m = meetings.getForEvents(id);
@@ -216,12 +171,15 @@ public class EventService {
       "This event is not approved or registration is closed"
     );
     var existing = registrations.findByMeetingIdAndStudentEmail(id, email);
-    if (existing.isPresent() && active(existing.get())) return ticket(
-      existing.get()
+    if (
+      existing.isPresent() &&
+      existing.get().getStatus() == RegistrationStatus.CONFIRMED
+    ) return view(existing.get());
+    if (count(id) >= m.getCapacity()) throw new ResponseStatusException(
+      HttpStatus.CONFLICT,
+      "Registration is closed: no places available"
     );
-    // Promote earlier waiting students before accepting a new confirmed reservation.
-    promote(m);
-    EventRegistration r = existing.orElseGet(() ->
+    var r = existing.orElseGet(() ->
       new EventRegistration(id, email, u.getDisplayName())
     );
     r.snapshot(
@@ -231,22 +189,17 @@ public class EventService {
       m.getEndTime(),
       approvals.approved(id).orElseThrow().roomName()
     );
-    r.setStatus(
-      confirmed(rows(id)) < m.getCapacity()
-        ? RegistrationStatus.CONFIRMED
-        : RegistrationStatus.WAITLISTED
-    );
+    r.setStatus(RegistrationStatus.CONFIRMED);
     registrations.saveAndFlush(r);
     log.info(
-      "Event reservation recorded: eventId={}, registrationId={}, status={}",
+      "Student registered: eventId={}, registrationId={}",
       id,
-      r.getId(),
-      r.getStatus()
+      r.getId()
     );
-    return ticket(r);
+    return view(r);
   }
 
-  public TicketView cancel(Long id, String email) {
+  public RegistrationView cancel(Long id, String email) {
     student(email);
     lock.acquire();
     var r = registrations
@@ -254,116 +207,71 @@ public class EventService {
       .orElseThrow(() ->
         new ResponseStatusException(
           HttpStatus.NOT_FOUND,
-          "Your reservation was not found"
+          "Your registration was not found"
         )
       );
-    if (!active(r)) return ticket(r);
+    if (r.getStatus() != RegistrationStatus.CONFIRMED) return view(r);
     r.setStatus(RegistrationStatus.CANCELLED);
     registrations.flush();
-    Meeting m = meetings.getForEvents(id);
-    if (open(m)) promote(m);
     log.info(
-      "Event reservation cancelled: eventId={}, registrationId={}",
+      "Registration cancelled: eventId={}, registrationId={}",
       id,
       r.getId()
     );
-    return ticket(r);
-  }
-
-  private void promote(Meeting m) {
-    var rows = rows(m.getId());
-    int free = m.getCapacity() - confirmed(rows);
-    for (var r : rows) {
-      if (free <= 0) break;
-      if (r.getStatus() != RegistrationStatus.WAITLISTED) continue;
-      AppUser u;
-      try {
-        u = student(r.getStudentEmail());
-      } catch (ResponseStatusException e) {
-        r.setStatus(RegistrationStatus.CANCELLED_BY_ORGANIZER);
-        continue;
-      }
-      if (!canAttend(m, u)) {
-        r.setStatus(RegistrationStatus.CANCELLED_BY_ORGANIZER);
-        continue;
-      }
-      r.setStatus(RegistrationStatus.CONFIRMED);
-      free--;
-      log.info(
-        "Waiting-list reservation promoted: eventId={}, registrationId={}",
-        m.getId(),
-        r.getId()
-      );
-    }
-    registrations.flush();
+    return view(r);
   }
 
   @Transactional(readOnly = true)
   public List<Participant> participants(Long id, String email) {
-    AppUser u = access.require(email, Role.CLUB_HEAD);
-    Meeting m = meetings.getForEvents(id);
+    var u = access.require(email, Role.CLUB_HEAD);
+    var m = meetings.getForEvents(id);
     if (
       !Objects.equals(access.club(u), m.getClubCode())
     ) throw new ResponseStatusException(
       HttpStatus.NOT_FOUND,
       "Event not found"
     );
-    var rows = rows(id);
-    return rows
+    return rows(id)
       .stream()
       .map(r ->
-        new Participant(
-          r.getStudentName(),
-          r.getStudentEmail(),
-          r.getStatus(),
-          position(r, rows)
-        )
+        new Participant(r.getStudentName(), r.getStudentEmail(), r.getStatus())
       )
       .toList();
   }
 
   @EventListener
   public void capacityChanging(MeetingCapacityChanging event) {
-    var rows = rows(event.meetingId());
-    if (
-      confirmed(rows) > event.newCapacity()
-    ) throw new ResponseStatusException(
+    int registered = count(event.meetingId());
+    if (registered > event.newCapacity()) throw new ResponseStatusException(
       HttpStatus.CONFLICT,
-      "Capacity cannot be lower than the number of confirmed reservations"
+      "Capacity cannot be lower than the number of registered students"
     );
     if (
       meetings.getForEvents(event.meetingId()).getAudience() !=
         event.newAudience() &&
-      rows.stream().anyMatch(this::active)
+      registered > 0
     ) throw new ResponseStatusException(
       HttpStatus.CONFLICT,
-      "Audience cannot change while reservations are active. Cancel and recreate the event if needed"
+      "Audience cannot change while students are registered. Cancel and recreate the event if needed"
     );
-  }
-
-  @EventListener
-  public void capacityChanged(MeetingCapacityChanged event) {
-    Meeting m = meetings.getForEvents(event.meetingId());
-    if (open(m)) promote(m);
   }
 
   @EventListener
   public void cancelled(MeetingCancelled event) {
-    cancelForOrganizer(event.meetingId());
+    closeRegistrations(event.meetingId());
   }
 
   @EventListener
   public void changed(MeetingScheduleChanged event) {
-    cancelForOrganizer(event.meetingId());
+    closeRegistrations(event.meetingId());
   }
 
-  private void cancelForOrganizer(Long id) {
+  private void closeRegistrations(Long id) {
     for (var r : rows(id))
-      if (active(r)) r.setStatus(RegistrationStatus.CANCELLED_BY_ORGANIZER);
+      if (r.getStatus() == RegistrationStatus.CONFIRMED) r.setStatus(
+        RegistrationStatus.CANCELLED_BY_ORGANIZER
+      );
     registrations.flush();
-    log.info(
-      "Event reservations closed after organizer change: eventId={}",
-      id
-    );
+    log.info("Registrations cancelled after organizer change: eventId={}", id);
   }
 }

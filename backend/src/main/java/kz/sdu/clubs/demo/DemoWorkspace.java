@@ -91,7 +91,7 @@ public class DemoWorkspace implements CommandLineRunner {
         LocalTime.of(17, 30),
         "h01",
         Audience.PUBLIC,
-        2
+        1
       ),
       h01.id(),
       head
@@ -132,7 +132,7 @@ public class DemoWorkspace implements CommandLineRunner {
         LocalTime.of(15, 0),
         "g108",
         Audience.PUBLIC,
-        20
+        10
       ),
       g108.id(),
       "roboticshead@sdu.edu.kz"

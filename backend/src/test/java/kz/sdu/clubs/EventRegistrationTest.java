@@ -188,7 +188,7 @@ class EventRegistrationTest {
     assertEquals(
       409,
       assertThrows(ResponseStatusException.class, () ->
-        events.reserve(id, email("student"))
+        events.register(id, email("student"))
       )
         .getStatusCode()
         .value()
@@ -217,60 +217,62 @@ class EventRegistrationTest {
     assertEquals(
       404,
       assertThrows(ResponseStatusException.class, () ->
-        events.reserve(id, email("student"))
+        events.register(id, email("student"))
       )
         .getStatusCode()
         .value()
     );
     assertEquals(
       RegistrationStatus.CONFIRMED,
-      events.reserve(id, email("member")).status()
+      events.register(id, email("member")).status()
     );
   }
 
   @Test
-  void duplicateReservationReturnsSameTicketWithoutTakingAnotherSeat() {
+  void duplicateRegistrationDoesNotTakeAnotherPlace() {
     Long id = approved(2, Audience.PUBLIC);
-    var a = events.reserve(id, email("student"));
-    var b = events.reserve(id, email("student"));
-    assertEquals(a.ticketCode(), b.ticketCode());
+    var a = events.register(id, email("student"));
+    var b = events.register(id, email("student"));
+    assertEquals(a, b);
     assertEquals(1, registrations.count());
     assertEquals(1, events.available(email("student")).get(0).availableSeats());
   }
 
   @Test
-  void fullEventCreatesOrderedWaitingList() {
+  void fullEventRejectsFurtherRegistrationWithoutWriting() {
     Long id = approved(1, Audience.PUBLIC);
-    events.reserve(id, email("student"));
+    events.register(id, email("student"));
     assertEquals(
-      RegistrationStatus.WAITLISTED,
-      events.reserve(id, email("second")).status()
+      409,
+      assertThrows(ResponseStatusException.class, () ->
+        events.register(id, email("second"))
+      )
+        .getStatusCode()
+        .value()
     );
-    assertEquals(2, events.reserve(id, email("third")).waitingPosition());
-    var view = events.available(email("second")).get(0);
-    assertEquals(0, view.availableSeats());
-    assertEquals(2, view.waitingCount());
-    assertEquals(1, view.waitingPosition());
+    assertEquals(1, registrations.count());
+    assertEquals(0, events.available(email("second")).get(0).availableSeats());
   }
 
   @Test
-  void cancellationPromotesFirstWaitingStudentExactlyOnce() {
+  void cancellationReopensAPlaceAndRepeatedCancellationIsSafe() {
     Long id = approved(1, Audience.PUBLIC);
-    events.reserve(id, email("student"));
-    events.reserve(id, email("second"));
-    events.reserve(id, email("third"));
+    events.register(id, email("student"));
     events.cancel(id, email("student"));
     events.cancel(id, email("student"));
-    assertEquals(RegistrationStatus.CONFIRMED, row(id, "second").getStatus());
-    assertEquals(RegistrationStatus.WAITLISTED, row(id, "third").getStatus());
-    assertEquals(1, events.available(email("third")).get(0).waitingPosition());
+    assertEquals(1, events.available(email("second")).get(0).availableSeats());
+    assertEquals(
+      RegistrationStatus.CONFIRMED,
+      events.register(id, email("second")).status()
+    );
+    assertEquals(RegistrationStatus.CANCELLED, row(id, "student").getStatus());
     assertEquals(0, events.available(email("third")).get(0).availableSeats());
   }
 
   @Test
   void studentCannotCancelAnotherStudentsPlace() {
     Long id = approved(1, Audience.PUBLIC);
-    events.reserve(id, email("student"));
+    events.register(id, email("student"));
     assertEquals(
       404,
       assertThrows(ResponseStatusException.class, () ->
@@ -283,57 +285,33 @@ class EventRegistrationTest {
   }
 
   @Test
-  void concurrentReservationsNeverExceedCapacity() throws Exception {
+  void concurrentRegistrationsHaveExactlyOneWinner() throws Exception {
     Long id = approved(1, Audience.PUBLIC);
     var pool = Executors.newFixedThreadPool(2);
     var start = new CountDownLatch(1);
     try {
       var a = pool.submit(() -> {
         start.await();
-        return events.reserve(id, email("student"));
+        try {
+          events.register(id, email("student"));
+          return true;
+        } catch (ResponseStatusException e) {
+          assertEquals(409, e.getStatusCode().value());
+          return false;
+        }
       });
       var b = pool.submit(() -> {
         start.await();
-        return events.reserve(id, email("second"));
+        try {
+          events.register(id, email("second"));
+          return true;
+        } catch (ResponseStatusException e) {
+          assertEquals(409, e.getStatusCode().value());
+          return false;
+        }
       });
       start.countDown();
-      assertNotEquals(
-        a.get(10, TimeUnit.SECONDS).status(),
-        b.get(10, TimeUnit.SECONDS).status()
-      );
-      assertEquals(
-        1,
-        registrations
-          .findByMeetingIdOrderByRequestedAtAscIdAsc(id)
-          .stream()
-          .filter(r -> r.getStatus() == RegistrationStatus.CONFIRMED)
-          .count()
-      );
-      assertEquals(2, registrations.count());
-    } finally {
-      pool.shutdownNow();
-    }
-  }
-
-  @Test
-  void concurrentDuplicateRequestCreatesOneTicket() throws Exception {
-    Long id = approved(2, Audience.PUBLIC);
-    var pool = Executors.newFixedThreadPool(2);
-    var start = new CountDownLatch(1);
-    try {
-      var a = pool.submit(() -> {
-        start.await();
-        return events.reserve(id, email("student"));
-      });
-      var b = pool.submit(() -> {
-        start.await();
-        return events.reserve(id, email("student"));
-      });
-      start.countDown();
-      assertEquals(
-        a.get(10, TimeUnit.SECONDS).ticketCode(),
-        b.get(10, TimeUnit.SECONDS).ticketCode()
-      );
+      assertNotEquals(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS));
       assertEquals(1, registrations.count());
     } finally {
       pool.shutdownNow();
@@ -341,10 +319,32 @@ class EventRegistrationTest {
   }
 
   @Test
-  void organizerCancellationClosesTicketsAndHidesEvent() {
-    Long id = approved(1, Audience.PUBLIC);
-    events.reserve(id, email("student"));
-    events.reserve(id, email("second"));
+  void concurrentDuplicateRequestCreatesOneRegistration() throws Exception {
+    Long id = approved(2, Audience.PUBLIC);
+    var pool = Executors.newFixedThreadPool(2);
+    var start = new CountDownLatch(1);
+    try {
+      var a = pool.submit(() -> {
+        start.await();
+        return events.register(id, email("student"));
+      });
+      var b = pool.submit(() -> {
+        start.await();
+        return events.register(id, email("student"));
+      });
+      start.countDown();
+      assertEquals(a.get(10, TimeUnit.SECONDS), b.get(10, TimeUnit.SECONDS));
+      assertEquals(1, registrations.count());
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void organizerCancellationClosesRegistrationsAndHidesEvent() {
+    Long id = approved(2, Audience.PUBLIC);
+    events.register(id, email("student"));
+    events.register(id, email("second"));
     meetings.cancelMeeting(id, email("head"));
     assertTrue(events.available(email("student")).isEmpty());
     assertTrue(meetings.getMeetings(email("member"), null).isEmpty());
@@ -365,7 +365,7 @@ class EventRegistrationTest {
   @Test
   void reschedulingRequiresNewApprovalAndCancelsOldReservations() {
     Long id = approved(2, Audience.PUBLIC);
-    events.reserve(id, email("student"));
+    events.register(id, email("student"));
     var old = input(2, Audience.PUBLIC);
     rooms.updateAndRequest(
       id,
@@ -395,7 +395,7 @@ class EventRegistrationTest {
     approve(id);
     assertEquals(
       RegistrationStatus.CONFIRMED,
-      events.reserve(id, email("student")).status()
+      events.register(id, email("student")).status()
     );
     assertEquals(1, registrations.count());
   }
@@ -412,8 +412,8 @@ class EventRegistrationTest {
   @Test
   void capacityCannotBeReducedBelowConfirmedReservations() {
     Long id = approved(2, Audience.PUBLIC);
-    events.reserve(id, email("student"));
-    events.reserve(id, email("second"));
+    events.register(id, email("student"));
+    events.register(id, email("second"));
     assertEquals(
       409,
       assertThrows(ResponseStatusException.class, () ->
@@ -428,28 +428,36 @@ class EventRegistrationTest {
         .value()
     );
     assertEquals(2, meetingRows.findById(id).orElseThrow().getCapacity());
-    assertEquals(2, events.available(email("student")).get(0).reservedCount());
+    assertEquals(
+      2,
+      events.available(email("student")).get(0).registeredCount()
+    );
   }
 
   @Test
-  void increasingCapacityPromotesExistingWaitingList() {
+  void increasingCapacityAllowsAnotherStudentToRegister() {
     Long id = approved(1, Audience.PUBLIC);
-    events.reserve(id, email("student"));
-    events.reserve(id, email("second"));
+    events.register(id, email("student"));
+    assertThrows(ResponseStatusException.class, () ->
+      events.register(id, email("second"))
+    );
     rooms.updateAndRequest(
       id,
       input(2, Audience.PUBLIC),
       roomId,
       email("head")
     );
-    assertEquals(RegistrationStatus.CONFIRMED, row(id, "second").getStatus());
+    assertEquals(
+      RegistrationStatus.CONFIRMED,
+      events.register(id, email("second")).status()
+    );
     assertEquals(0, events.available(email("student")).get(0).availableSeats());
   }
 
   @Test
   void changingAudienceWithActiveReservationsIsRejected() {
     Long id = approved(2, Audience.PUBLIC);
-    events.reserve(id, email("student"));
+    events.register(id, email("student"));
     assertEquals(
       409,
       assertThrows(ResponseStatusException.class, () ->
@@ -472,7 +480,7 @@ class EventRegistrationTest {
   @Test
   void participantListIsVisibleOnlyToOwningHead() throws Exception {
     Long id = approved(2, Audience.PUBLIC);
-    events.reserve(id, email("student"));
+    events.register(id, email("student"));
     mvc
       .perform(
         get("/api/events/" + id + "/participants").header(
@@ -643,7 +651,7 @@ class EventRegistrationTest {
   }
 
   @Test
-  void completeHttpFlowRequiresApprovalAndPromotesWaitingStudent() throws Exception {
+  void completeHttpFlowRequiresApprovalAndEnforcesCapacity() throws Exception {
     String payload =
       "{\"title\":\"API public event\",\"date\":\"" +
       LocalDate.now().plusDays(3) +
@@ -679,23 +687,22 @@ class EventRegistrationTest {
       .andExpect(status().isOk());
     mvc
       .perform(
-        post("/api/events/" + id + "/reserve").header(
+        post("/api/events/" + id + "/register").header(
           "Authorization",
           auth("student")
         )
       )
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.status").value("CONFIRMED"))
-      .andExpect(jsonPath("$.ticketCode").isNotEmpty());
+      .andExpect(jsonPath("$.ticketCode").doesNotExist());
     mvc
       .perform(
-        post("/api/events/" + id + "/reserve").header(
+        post("/api/events/" + id + "/register").header(
           "Authorization",
           auth("second")
         )
       )
-      .andExpect(status().isOk())
-      .andExpect(jsonPath("$.status").value("WAITLISTED"));
+      .andExpect(status().isConflict());
     mvc
       .perform(
         post("/api/events/" + id + "/cancel").header(
@@ -706,7 +713,15 @@ class EventRegistrationTest {
       .andExpect(status().isOk());
     mvc
       .perform(
-        get("/api/events/my-reservations").header(
+        post("/api/events/" + id + "/register").header(
+          "Authorization",
+          auth("second")
+        )
+      )
+      .andExpect(status().isOk());
+    mvc
+      .perform(
+        get("/api/events/my-registrations").header(
           "Authorization",
           auth("second")
         )

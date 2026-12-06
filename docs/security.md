@@ -34,6 +34,6 @@ CORS restricts browser origins but is not authentication or a general CSRF defen
 - STUDENT is an administrator-provisioned database role, not a public registration or university SSO integration.
 - PUBLIC means visible to approved student accounts; it does not mean anonymous internet access.
 - Pending/rejected events are hidden at the API/service level. CLUB_ONLY events require own-club membership or leadership.
-- Event rosters containing names/emails are restricted to the owning club head. Students receive only their own reservation references and statuses.
+- Event rosters containing names/emails are restricted to the owning club head. Students receive only their own registration statuses.
 - Capacity/approval checks and reservation changes share a database lock. A unique event/student constraint prevents duplicate records.
 - Physical interviews must refer to an approved own-club room booking; arbitrary room names cannot establish a booking.
