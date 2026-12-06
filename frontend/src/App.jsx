@@ -1,396 +1,1291 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
 
-const API = "http://localhost:8080/api";
-
-const EMPTY_MEETING = {
-  title: "",
-  date: "",
-  time: "",
-  location: "",
-  endTime: "",
+const API = import.meta.env.VITE_API_URL || "/api";
+const emptyData = {
+  clubs: [],
+  meetings: [],
+  rooms: [],
+  requests: [],
+  announcements: [],
+  interviews: [],
+  budget: null,
+  events: [],
+  registrations: [],
 };
-
-function basicHeader(email, password) {
-  const bytes = new TextEncoder().encode(`${email}:${password}`);
-  const binary = Array.from(
-    bytes,
-    (byte) => String.fromCharCode(byte)
-  ).join("");
-
-  return `Basic ${btoa(binary)}`;
+const roleNames = {
+  CLUB_HEAD: "Club head",
+  MEMBER: "Club member",
+  ROOM_COORDINATOR: "Room coordinator",
+  FINANCE_STAFF: "Finance staff",
+  STUDENT: "Student",
+};
+const pages = {
+  CLUB_HEAD: ["Meetings", "Announcements", "Interviews", "Budget"],
+  MEMBER: ["Events", "Meetings", "Announcements"],
+  ROOM_COORDINATOR: ["Room requests"],
+  STUDENT: ["Events", "Interviews"],
+  FINANCE_STAFF: ["Budget"],
+};
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+const time = (value) => value?.slice(0, 5) || "—";
+const money = (value) =>
+  new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value || 0));
 
-async function errorMessage(response) {
-  const text = await response.text();
-
-  try {
-    const data = JSON.parse(text);
-    return data.message || data.detail || data.error || "Request failed.";
-  } catch {
-    return text || "Request failed.";
+async function request(path, header, method = "GET", body) {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      Authorization: header,
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!response.ok) {
+    let error;
+    try {
+      error = await response.json();
+    } catch {
+      error = {};
+    }
+    throw new Error(
+      error.message ||
+        (response.status === 401
+          ? "Check your email and password."
+          : `Request failed (${response.status}). Please try again.`),
+    );
   }
+  return response.status === 204 ? null : response.json();
+}
+function Field({ label, name, type = "text", value, min, step, maxLength }) {
+  return (
+    <label>
+      {label}
+      <input
+        name={name}
+        type={type}
+        defaultValue={value}
+        min={min}
+        step={step}
+        maxLength={maxLength}
+        required
+      />
+    </label>
+  );
+}
+function Status({ value }) {
+  return (
+    <span className={`status status-${value.toLowerCase()}`}>
+      {value === "CONFIRMED"
+        ? "Registered"
+        : value.replaceAll("_", " ").toLowerCase()}
+    </span>
+  );
+}
+function Empty({ children }) {
+  return <p className="empty">{children}</p>;
 }
 
 function App() {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [authorization, setAuthorization] = useState("");
-  const [account, setAccount] = useState(null);
-
-  const [meeting, setMeeting] = useState({ ...EMPTY_MEETING });
-  const [meetings, setMeetings] = useState([]);
+  const [session, setSession] = useState(null);
+  const [page, setPage] = useState("Meetings");
+  const [data, setData] = useState(emptyData);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [filterDate, setFilterDate] = useState("");
-  const [rooms, setRooms] = useState([]);
-  const [roomRequests, setRoomRequests] = useState([]);
-  const [selectedRooms, setSelectedRooms] = useState({});
+  const [refresh, setRefresh] = useState(0);
+  const [form, setForm] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [date, setDate] = useState("");
+  const [club, setClub] = useState("WINX");
+  const [eventClub, setEventClub] = useState("");
+  const [roster, setRoster] = useState(null);
+  const role = session?.user.role;
+  const isHead = role === "CLUB_HEAD";
+  const isFinance = role === "FINANCE_STAFF";
 
-  async function loadMeetings(header) {
-    const response = await fetch(`${API}/meetings`, {
-      headers: { Authorization: header },
-    });
-
-    if (!response.ok) {
-      throw new Error(await errorMessage(response));
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const user = session.user,
+          header = session.header;
+        const member = ["CLUB_HEAD", "MEMBER"].includes(user.role);
+        const roomAccess = member || user.role === "ROOM_COORDINATOR";
+        const interviewAccess = ["CLUB_HEAD", "STUDENT"].includes(user.role);
+        const financialAccess = ["CLUB_HEAD", "FINANCE_STAFF"].includes(
+          user.role,
+        );
+        const eventAccess = ["STUDENT", "MEMBER", "CLUB_HEAD"].includes(
+          user.role,
+        );
+        const [
+          events,
+          registrations,
+          clubs,
+          meetings,
+          rooms,
+          requests,
+          announcements,
+          interviews,
+          budget,
+        ] = await Promise.all([
+          eventAccess ? request("/events", header) : [],
+          eventAccess ? request("/events/my-registrations", header) : [],
+          request("/clubs", header),
+          member ? request("/meetings", header) : [],
+          roomAccess ? request("/rooms", header) : [],
+          roomAccess ? request("/room-requests", header) : [],
+          member ? request("/announcements", header) : [],
+          interviewAccess ? request("/interviews", header) : [],
+          financialAccess
+            ? request(
+                `/budgets/${user.role === "CLUB_HEAD" ? user.clubCode : club}`,
+                header,
+              )
+            : null,
+        ]);
+        if (active)
+          setData({
+            events,
+            registrations,
+            clubs,
+            meetings,
+            rooms,
+            requests,
+            announcements,
+            interviews,
+            budget,
+          });
+      } catch (e) {
+        if (active) setError(e.message);
+      } finally {
+        if (active) setLoading(false);
+      }
     }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [session, club, refresh]);
 
-    setMeetings(await response.json());
-  }
-
-  async function signIn(event) {
+  async function login(event) {
     event.preventDefault();
     setBusy(true);
     setError("");
-    setNotice("");
-
-    const header = basicHeader(email.trim(), password);
-
+    const values = new FormData(event.currentTarget);
+    const bytes = new TextEncoder().encode(
+      `${values.get("email").trim()}:${values.get("password")}`,
+    );
+    const header = `Basic ${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
     try {
-      const response = await fetch(`${API}/auth/me`, {
-        headers: { Authorization: header },
-      });
-
-      if (!response.ok) {
-        throw new Error(await errorMessage(response));
-      }
-
-      const user = await response.json();
-
-      if (user.role !== "ROOM_COORDINATOR") {
-        await loadMeetings(header);
-      } else {
-        setMeetings([]);
-      }
-
-      await loadRoomData(header);
-      setAuthorization(header);
-      setAccount(user);
-      setPassword("");
-    } catch (err) {
-      setError(err.message);
+      const user = await request("/auth/me", header);
+      setData(emptyData);
+      setForm("");
+      setEditing(null);
+      setDate("");
+      setEventClub("");
+      setRoster(null);
+      setNotice("");
+      setPage(pages[user.role][0]);
+      setClub(user.clubCode || "WINX");
+      setSession({ user, header });
+    } catch (e) {
+      setError(e.message);
     } finally {
       setBusy(false);
     }
   }
-
-  function signOut() {
-    setEditingId(null);
-    setRooms([]); setRoomRequests([]); setSelectedRooms({});
-    setFilterDate("");
-    setAuthorization("");
-    setAccount(null);
-    setEmail("");
-    setPassword("");
-    setMeetings([]);
-    setMeeting({ ...EMPTY_MEETING });
+  function navigate(nextPage) {
+    setPage(nextPage);
+    setRoster(null);
+    setForm("");
+    setEditing(null);
     setError("");
     setNotice("");
   }
-
-  function handleChange(event) {
-    setMeeting((current) => ({
-      ...current,
-      [event.target.name]: event.target.value,
-    }));
+  function logout() {
+    setSession(null);
+    setRoster(null);
+    setData(emptyData);
+    setError("");
+    setNotice("");
+    setForm("");
+    setEditing(null);
   }
-
-  async function createMeeting(event) {
-    event.preventDefault();
+  async function act(path, method, body, message) {
     setBusy(true);
     setError("");
     setNotice("");
-
     try {
-      const response = await fetch(editingId ? `${API}/meetings/${editingId}` : `${API}/meetings`, {
-        method: editingId ? "PUT" : "POST",
-        headers: {
-          Authorization: authorization,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(meeting),
-      });
-
-      if (!response.ok) {
-        throw new Error(await errorMessage(response));
-      }
-
-      const saved = await response.json();
-
-      setMeetings((current) => editingId
-        ? current.map((item) => item.id === saved.id ? saved : item)
-        : [...current, saved]);
-      setMeeting({ ...EMPTY_MEETING });
-      setNotice(`Meeting "${saved.title}" ${editingId ? "updated" : "created"} successfully.`);
-      setEditingId(null);
-      await refreshRoomsAfterSave();
-    } catch (err) {
-      setError(err.message);
+      const result = await request(path, session.header, method, body);
+      setRoster(null);
+      setNotice(typeof message === "function" ? message(result) : message);
+      setForm("");
+      setEditing(null);
+      setRefresh((value) => value + 1);
+    } catch (e) {
+      setError(e.message);
     } finally {
       setBusy(false);
     }
   }
-
-  function editMeeting(item) {
-    setEditingId(item.id);
-    setMeeting({ title: item.title, date: item.date,
-      time: item.time?.slice(0, 5) || "", endTime: item.endTime?.slice(0, 5) || "",
-      location: item.location });
-    setError(""); setNotice(""); window.scrollTo(0, 0);
-  }
-
-  async function cancelMeeting(item) {
-    if (!window.confirm(`Cancel meeting "${item.title}"?`)) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const response = await fetch(`${API}/meetings/${item.id}/cancel`, {
-        method: "POST", headers: { Authorization: authorization },
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      const saved = await response.json();
-      setMeetings(current => current.map(m => m.id === saved.id ? saved : m));
-      if (editingId === saved.id) { setEditingId(null); setMeeting({...EMPTY_MEETING}); }
-      setNotice("Meeting cancelled.");
-      await refreshRoomsAfterSave();
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
-  }
-
-  async function loadRoomData(header) {
-    const responses = await Promise.all([
-      fetch(`${API}/rooms`, {headers: {Authorization: header}}),
-      fetch(`${API}/room-requests`, {headers: {Authorization: header}}),
-    ]);
-    for (const response of responses) {
-      if (!response.ok) throw new Error(await errorMessage(response));
-    }
-    const [roomData, requestData] = await Promise.all(responses.map(r => r.json()));
-    setRooms(roomData); setRoomRequests(requestData);
-  }
-
-  async function refreshRoomsAfterSave() {
-    try { await loadRoomData(authorization); }
-    catch { setError("Saved successfully, but room status could not refresh. Click Refresh Room Requests."); }
-  }
-
-  async function roomAction(path, body, message) {
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const response = await fetch(`${API}${path}`, {
-        method: "POST",
-        headers: {Authorization: authorization, "Content-Type": "application/json"},
-        ...(body ? {body: JSON.stringify(body)} : {}),
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      setNotice(message);
-      await refreshRoomsAfterSave();
-    } catch (err) { setError(err.message); }
-    finally { setBusy(false); }
-  }
-
-  if (!account) {
-    return (
-      <main className="container">
-        <h1>Student Club Management</h1>
-        <h2>Sign in</h2>
-        <p>Use your approved SDU account.</p>
-
-        <form onSubmit={signIn}>
-          <label htmlFor="email">Email</label>
-          <input
-            id="email"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoComplete="username"
-            required
-          />
-
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            autoComplete="current-password"
-            required
-          />
-
-          <button disabled={busy} type="submit">
-            {busy ? "Signing in..." : "Sign in"}
-          </button>
-        </form>
-
-        {error && <p role="alert">{error}</p>}
-      </main>
+  function submit(
+    event,
+    path,
+    method,
+    message,
+    transform = (values) => values,
+  ) {
+    event.preventDefault();
+    act(
+      path,
+      method,
+      transform(Object.fromEntries(new FormData(event.currentTarget))),
+      message,
     );
   }
+  function toggleForm(name) {
+    setForm((current) => (current === name ? "" : name));
+    setEditing(null);
+  }
+
+  if (!session)
+    return (
+      <main className="login-page">
+        <h1>Student Club Management</h1>
+        <section className="login-box">
+          <h2>Sign in</h2>
+          <p>Use your approved SDU account.</p>
+          <form onSubmit={login}>
+            <Field label="Email" name="email" type="email" />
+            <Field label="Password" name="password" type="password" />
+            {error && (
+              <p className="message error" role="alert">
+                {error}
+              </p>
+            )}
+            <button disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+          </form>
+        </section>
+      </main>
+    );
+
+  const user = session.user;
+  const ownClub = data.clubs.find((item) => item.code === user.clubCode);
+  const bookingFor = (id) =>
+    data.requests.find(
+      (item) =>
+        item.meetingId === id && ["APPROVED", "PENDING"].includes(item.status),
+    ) || data.requests.find((item) => item.meetingId === id);
+  async function participants(meeting) {
+    setBusy(true);
+    setError("");
+    try {
+      const rows = await request(
+        `/events/${meeting.id}/participants`,
+        session.header,
+      );
+      setRoster({ title: meeting.title, rows });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const shownMeetings = data.meetings.filter(
+    (item) => !date || item.date === date,
+  );
+  const shownBudget =
+    data.budget?.clubCode === (isHead ? user.clubCode : club)
+      ? data.budget
+      : null;
+  const showRooms = (isHead && page === "Meetings") || page === "Room requests";
 
   return (
-    <main className="container">
-      <h1>Student Club Management</h1>
-
-      <section>
-        <h2>{account.displayName}</h2>
-        <p>{account.email}</p>
-        <p>Role: {account.role.replaceAll("_", " ")}</p>
-        {account.clubCode && <p>Club: {account.clubCode}</p>}
-        <button onClick={signOut}>Sign out</button>
-      </section>
-
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-
-      {account.role === "CLUB_HEAD" && (
-        <section>
-          <h2>{editingId ? "Edit Meeting" : "Create a Club Meeting"}</h2>
-
-          <form onSubmit={createMeeting}>
-            <label htmlFor="title">Meeting title</label>
-            <input
-              id="title"
-              name="title"
-              value={meeting.title}
-              onChange={handleChange}
-              required
-            />
-
-            <label htmlFor="date">Date</label>
-            <input
-              id="date"
-              name="date"
-              type="date"
-              value={meeting.date}
-              onChange={handleChange}
-              required
-            />
-
-            <label htmlFor="time">Time</label>
-            <input
-              id="time"
-              name="time"
-              type="time"
-              value={meeting.time}
-              onChange={handleChange}
-              required
-            />
-
-            <label htmlFor="endTime">End time</label>
-            <input id="endTime" name="endTime" type="time"
-              value={meeting.endTime} onChange={handleChange} required />
-
-            <label htmlFor="location">Location (not a confirmed room booking)</label>
-            <input
-              id="location"
-              name="location"
-              value={meeting.location}
-              onChange={handleChange}
-              required
-            />
-
-            <button disabled={busy} type="submit">
-              {busy ? "Saving..." : editingId ? "Save Changes" : "Create Meeting"}
-            </button>
-          </form>
-          {editingId && <button onClick={() => {
-            setEditingId(null); setMeeting({...EMPTY_MEETING});
-          }}>Stop Editing</button>}
-        </section>
-      )}
-
-      {account.role === "ROOM_COORDINATOR" ? (
-        <section>
-          <h2>Room Coordinator</h2>
-          <p>Review pending requests below. Only approved requests reserve a room.</p>
-        </section>
-      ) : (
-        <section>
-          <h2>Club Meetings</h2>
-          <label htmlFor="filterDate">Schedule for date</label>
-          <input id="filterDate" type="date" value={filterDate}
-            onChange={event => setFilterDate(event.target.value)} />
-          <button onClick={() => setFilterDate("")}>Show All Dates</button>
-          <button disabled={busy} onClick={() => loadMeetings(authorization)
-            .catch(err => setError(err.message))}>Refresh Meetings</button>
-
-          {meetings.filter(m => !filterDate || m.date === filterDate).length === 0 && <p>No meetings for this selection.</p>}
-
-          {meetings.filter(m => !filterDate || m.date === filterDate).map((item) => (
-            <article key={item.id}>
-              <h3>{item.title}</h3>
-              <p>{item.date}: {item.time} – {item.endTime || "End time not set"}</p>
-              <p>Status: {item.status || "ACTIVE"}</p>
-              <p>{item.location}</p>
-              {account.role === "CLUB_HEAD" && item.status !== "CANCELLED" && (
-                <div>
-                  <button disabled={busy} onClick={() => editMeeting(item)}>Edit</button>
-                  <button disabled={busy} onClick={() => cancelMeeting(item)}>Cancel Meeting</button>
-                  <label htmlFor={`room-${item.id}`}>Request a room</label>
-                  <select id={`room-${item.id}`} value={selectedRooms[item.id] || ""}
-                    onChange={e => setSelectedRooms(current => ({...current, [item.id]: e.target.value}))}>
-                    <option value="">Choose room</option>
-                    {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
-                  </select>
-                  <button disabled={busy || !selectedRooms[item.id] || roomRequests.some(r =>
-                    r.meetingId === item.id && ["PENDING", "APPROVED"].includes(r.status))}
-                    onClick={() => roomAction("/room-requests", {
-                      meetingId: item.id, roomId: Number(selectedRooms[item.id]),
-                    }, "Room request submitted. Waiting for coordinator approval.")}>
-                    Submit Room Request
-                  </button>
-                </div>
-              )}
-            </article>
-          ))}
-        </section>
-      )}
-      <section>
-        <h2>{account.role === "ROOM_COORDINATOR" ? "All Room Requests" : "Club Room Requests"}</h2>
-        <p>A location entered in the meeting form is a preference. The room below is reserved only when APPROVED.</p>
-        <button disabled={busy} onClick={() => loadRoomData(authorization).catch(err => setError(err.message))}>
-          Refresh Room Requests
-        </button>
-        {roomRequests.length === 0 && <p>No room requests yet.</p>}
-        {roomRequests.map(request => (
-          <article key={request.id}>
-            <h3>{request.meetingTitle} — {request.roomName}</h3>
-            <p>Club: {request.clubCode} | Request #{request.id}</p>
-            <p>{request.date}: {request.startTime} – {request.endTime}</p>
-            <p><strong>Status: {request.status}</strong></p>
-            {account.role === "ROOM_COORDINATOR" && request.status === "PENDING" && (
-              <div>
-                <button disabled={busy} onClick={() => roomAction(`/room-requests/${request.id}/approve`, null, "Room request approved.")}>Approve</button>
-                <button disabled={busy} onClick={() => roomAction(`/room-requests/${request.id}/reject`, null, "Room request rejected.")}>Reject</button>
-              </div>
-            )}
-          </article>
+    <div className="app">
+      <header className="site-header">
+        <div>
+          <h1>Student Club Management</h1>
+          <p>{ownClub?.name || user.clubCode || "SDU University"}</p>
+        </div>
+        <div className="account">
+          <span>
+            {user.displayName}
+            <small>{roleNames[role]}</small>
+          </span>
+          <button className="secondary" onClick={logout} disabled={busy}>
+            Sign out
+          </button>
+        </div>
+      </header>
+      <nav className="tabs" aria-label="Main navigation">
+        {pages[role].map((name) => (
+          <button
+            key={name}
+            aria-current={page === name ? "page" : undefined}
+            className={page === name ? "selected" : ""}
+            onClick={() => navigate(name)}
+          >
+            {name}
+          </button>
         ))}
-      </section>
-    </main>
+      </nav>
+      <main>
+        {error && (
+          <p className="message error" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="message success" role="status">
+            {notice}
+          </p>
+        )}
+        {loading && (
+          <p className="loading" role="status">
+            Loading…
+          </p>
+        )}
+        {!loading && (
+          <>
+            {page === "Meetings" && (
+              <section className="section">
+                <div className="section-title">
+                  <h2>
+                    {isHead
+                      ? "Club meetings and events"
+                      : "Approved club meetings"}
+                  </h2>
+                  {isHead && (
+                    <button
+                      disabled={busy}
+                      onClick={() => toggleForm("meeting")}
+                    >
+                      {form === "meeting"
+                        ? "Close form"
+                        : "Create meeting / event"}
+                    </button>
+                  )}
+                </div>
+                {form === "meeting" && (
+                  <form
+                    className="entry-form"
+                    key={editing?.id || "new-meeting"}
+                    onSubmit={(event) =>
+                      submit(
+                        event,
+                        editing
+                          ? `/room-requests/meetings/${editing.id}`
+                          : "/room-requests/meetings",
+                        editing ? "PUT" : "POST",
+                        editing
+                          ? "Saved. Changed room or schedule requires approval again."
+                          : "Saved and sent to the coordinator. Hidden from students until approved.",
+                        (values) => ({
+                          ...values,
+                          roomId: Number(values.roomId),
+                          capacity: Number(values.capacity),
+                        }),
+                      )
+                    }
+                  >
+                    <h3>
+                      {editing ? "Edit meeting / event" : "New meeting / event"}
+                    </h3>
+                    <div className="form-grid">
+                      <Field
+                        label="Title"
+                        name="title"
+                        value={editing?.title}
+                        maxLength={150}
+                      />
+                      <Field
+                        label="Date"
+                        name="date"
+                        type="date"
+                        value={editing?.date}
+                        min={today()}
+                      />
+                      <Field
+                        label="Start time"
+                        name="time"
+                        type="time"
+                        value={
+                          time(editing?.time) === "—" ? "" : time(editing.time)
+                        }
+                      />
+                      <Field
+                        label="End time"
+                        name="endTime"
+                        type="time"
+                        value={
+                          time(editing?.endTime) === "—"
+                            ? ""
+                            : time(editing.endTime)
+                        }
+                      />
+                      <label>
+                        Who can attend?
+                        <select
+                          name="audience"
+                          defaultValue={editing?.audience || "CLUB_ONLY"}
+                          required
+                        >
+                          <option value="CLUB_ONLY">Club members only</option>
+                          <option value="PUBLIC">All SDU students</option>
+                        </select>
+                      </label>
+                      <Field
+                        label="Number of places"
+                        name="capacity"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={editing?.capacity || 20}
+                      />
+                      <label>
+                        Room to request
+                        <select
+                          name="roomId"
+                          required
+                          defaultValue={bookingFor(editing?.id)?.roomId || ""}
+                        >
+                          <option value="" disabled>
+                            Select a room
+                          </option>
+                          {data.rooms.map((room) => (
+                            <option key={room.id} value={room.id}>
+                              {room.name} — {room.capacity} seats
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <p className="hint">
+                      The room is not booked yet. Save sends a request to
+                      university staff. Students can see this meeting only after
+                      approval. Changing the date, time or room cancels existing
+                      event reservations.
+                    </p>
+                    <button disabled={busy}>Save and request approval</button>
+                  </form>
+                )}
+                <div className="filter-row">
+                  <label>
+                    Filter by date
+                    <input
+                      aria-label="Filter by date"
+                      type="date"
+                      value={date}
+                      onChange={(event) => setDate(event.target.value)}
+                    />
+                  </label>
+                  {date && (
+                    <button className="secondary" onClick={() => setDate("")}>
+                      Show all
+                    </button>
+                  )}
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Title</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Audience / places</th>
+                        <th>Confirmed room</th>
+                        <th>Room approval</th>
+                        {isHead && <th>Actions</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shownMeetings.map((item) => (
+                        <tr key={item.id}>
+                          <td>{item.title}</td>
+                          <td>{item.date}</td>
+                          <td className="nowrap">
+                            {time(item.time)}–{time(item.endTime)}
+                          </td>
+                          <td>
+                            {item.audience === "PUBLIC"
+                              ? "All students"
+                              : "Club members"}
+                            <small className="reservation-owner">
+                              {item.capacity} places
+                            </small>
+                          </td>
+                          <td>
+                            {item.status !== "CANCELLED" &&
+                            bookingFor(item.id)?.status === "APPROVED"
+                              ? bookingFor(item.id).roomName
+                              : "Not approved"}
+                          </td>
+                          <td>
+                            <Status
+                              value={
+                                item.status === "CANCELLED"
+                                  ? "CANCELLED"
+                                  : bookingFor(item.id)?.status || "DRAFT"
+                              }
+                            />
+                            {bookingFor(item.id)?.status === "PENDING" && (
+                              <small className="reservation-owner">
+                                Requested: {bookingFor(item.id).roomName}
+                              </small>
+                            )}
+                          </td>
+                          {isHead && (
+                            <td>
+                              {item.status !== "CANCELLED" && (
+                                <div className="actions">
+                                  <button
+                                    className="secondary"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setEditing(item);
+                                      setForm("meeting");
+                                    }}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    className="danger"
+                                    disabled={busy}
+                                    onClick={() => {
+                                      if (
+                                        window.confirm(
+                                          "Cancel this meeting? Its room reservation will be released.",
+                                        )
+                                      )
+                                        act(
+                                          `/meetings/${item.id}/cancel`,
+                                          "POST",
+                                          undefined,
+                                          "Meeting cancelled.",
+                                        );
+                                    }}
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    className="secondary"
+                                    disabled={busy}
+                                    onClick={() => participants(item)}
+                                  >
+                                    Participants
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!shownMeetings.length && (
+                  <Empty>No approved meetings to show.</Empty>
+                )}
+                {roster && (
+                  <div className="entry-form">
+                    <div className="section-title">
+                      <h3>Participants: {roster.title}</h3>
+                      <button
+                        className="secondary"
+                        onClick={() => setRoster(null)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roster.rows.map((row) => (
+                            <tr key={row.email}>
+                              <td>{row.name}</td>
+                              <td>{row.email}</td>
+                              <td>
+                                <Status value={row.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!roster.rows.length && <Empty>No reservations yet.</Empty>}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {showRooms && (
+              <section className="section">
+                <h2>Room requests</h2>
+                <p className="hint">
+                  A room is reserved only after the coordinator approves the
+                  request.
+                </p>
+                {isHead && (
+                  <p className="hint">
+                    Requests are sent from the meeting form above. To retry a
+                    rejected request, edit the meeting and save it again.
+                  </p>
+                )}
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Meeting</th>
+                        {role === "ROOM_COORDINATOR" && <th>Club</th>}
+                        <th>Room</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        {role === "ROOM_COORDINATOR" && <th>Decision</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.requests.map((item) => (
+                        <tr key={item.id}>
+                          <td>{item.meetingTitle}</td>
+                          {role === "ROOM_COORDINATOR" && (
+                            <td>{item.clubCode}</td>
+                          )}
+                          <td>{item.roomName}</td>
+                          <td>{item.date}</td>
+                          <td className="nowrap">
+                            {time(item.startTime)}–{time(item.endTime)}
+                          </td>
+                          <td>
+                            <Status value={item.status} />
+                          </td>
+                          {role === "ROOM_COORDINATOR" && (
+                            <td>
+                              {item.status === "PENDING" ? (
+                                <div className="actions">
+                                  <button
+                                    disabled={busy}
+                                    onClick={() =>
+                                      act(
+                                        `/room-requests/${item.id}/approve`,
+                                        "POST",
+                                        undefined,
+                                        "Room request approved.",
+                                      )
+                                    }
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    className="secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      act(
+                                        `/room-requests/${item.id}/reject`,
+                                        "POST",
+                                        undefined,
+                                        "Room request rejected.",
+                                      )
+                                    }
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!data.requests.length && <Empty>No room requests yet.</Empty>}
+              </section>
+            )}
+
+            {page === "Events" && (
+              <>
+                <section className="section">
+                  <div className="section-title">
+                    <h2>Available events</h2>
+                    <button
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => setRefresh((value) => value + 1)}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <p className="hint">
+                    Only approved upcoming events are shown. Registration closes
+                    when all places are taken.
+                  </p>
+                  <label className="club-select">
+                    Filter by club
+                    <select
+                      value={eventClub}
+                      onChange={(event) => setEventClub(event.target.value)}
+                    >
+                      <option value="">All clubs</option>
+                      {data.clubs.map((item) => (
+                        <option key={item.code} value={item.code}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>Club</th>
+                          <th>Date / time</th>
+                          <th>Approved room</th>
+                          <th>Places</th>
+                          <th>Registration</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.events
+                          .filter(
+                            (item) => !eventClub || item.clubCode === eventClub,
+                          )
+                          .map((item) => (
+                            <tr key={item.id}>
+                              <td>
+                                {item.title}
+                                <small className="reservation-owner">
+                                  {item.audience === "PUBLIC"
+                                    ? "All SDU students"
+                                    : "Club members only"}
+                                </small>
+                              </td>
+                              <td>
+                                {data.clubs.find(
+                                  (c) => c.code === item.clubCode,
+                                )?.name || item.clubCode}
+                              </td>
+                              <td>
+                                {item.date}
+                                <small className="reservation-owner nowrap">
+                                  {time(item.time)}–{time(item.endTime)}
+                                </small>
+                              </td>
+                              <td>{item.confirmedRoom}</td>
+                              <td>
+                                {item.availableSeats} of {item.capacity} free
+                              </td>
+                              <td>
+                                {item.myStatus === "CONFIRMED" ? (
+                                  <span className="status status-confirmed">
+                                    Registered
+                                  </span>
+                                ) : (
+                                  <button
+                                    disabled={busy || item.availableSeats === 0}
+                                    onClick={() =>
+                                      act(
+                                        `/events/${item.id}/register`,
+                                        "POST",
+                                        undefined,
+                                        "You are registered for the event.",
+                                      )
+                                    }
+                                  >
+                                    {item.availableSeats === 0
+                                      ? "Full"
+                                      : "Register"}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!data.events.filter(
+                    (item) => !eventClub || item.clubCode === eventClub,
+                  ).length && (
+                    <Empty>No approved upcoming events available.</Empty>
+                  )}
+                </section>
+                <section className="section">
+                  <h2>My registrations</h2>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>Date / time</th>
+                          <th>Room</th>
+                          <th>Status</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.registrations.map((item) => (
+                          <tr key={item.eventId}>
+                            <td>{item.title}</td>
+                            <td>
+                              {item.date}
+                              <small className="reservation-owner nowrap">
+                                {time(item.time)}–{time(item.endTime)}
+                              </small>
+                            </td>
+                            <td>{item.confirmedRoom}</td>
+                            <td>
+                              <Status value={item.status} />
+                            </td>
+                            <td>
+                              {item.status === "CONFIRMED" && (
+                                <button
+                                  className="secondary"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    act(
+                                      `/events/${item.eventId}/cancel`,
+                                      "POST",
+                                      undefined,
+                                      "Your registration was cancelled.",
+                                    )
+                                  }
+                                >
+                                  Cancel registration
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!data.registrations.length && (
+                    <Empty>You have no registrations.</Empty>
+                  )}
+                  <p className="hint">
+                    Cancelling a registration frees a place. If the organizer
+                    changes the room or schedule, register again after the new
+                    approval.
+                  </p>
+                </section>
+              </>
+            )}
+
+            {page === "Announcements" && (
+              <section className="section">
+                <div className="section-title">
+                  <h2>Club announcements</h2>
+                  {isHead && (
+                    <button
+                      disabled={busy}
+                      onClick={() => toggleForm("announcement")}
+                    >
+                      {form === "announcement"
+                        ? "Close form"
+                        : "Add announcement"}
+                    </button>
+                  )}
+                </div>
+                {form === "announcement" && (
+                  <form
+                    className="entry-form"
+                    onSubmit={(event) =>
+                      submit(
+                        event,
+                        "/announcements",
+                        "POST",
+                        "Announcement published.",
+                      )
+                    }
+                  >
+                    <Field label="Title" name="title" maxLength={150} />
+                    <label>
+                      Message
+                      <textarea
+                        name="body"
+                        rows={4}
+                        maxLength={4000}
+                        required
+                      />
+                    </label>
+                    <button disabled={busy}>Publish</button>
+                  </form>
+                )}
+                {data.announcements.map((item) => (
+                  <article className="announcement" key={item.id}>
+                    <h3>{item.title}</h3>
+                    <p className="announcement-body">{item.body}</p>
+                    <p className="hint">
+                      {item.author} ·{" "}
+                      {new Date(item.createdAt).toLocaleString("en-GB")}
+                    </p>
+                  </article>
+                ))}
+                {!data.announcements.length && (
+                  <Empty>No announcements yet.</Empty>
+                )}
+              </section>
+            )}
+
+            {page === "Interviews" && (
+              <section className="section">
+                <div className="section-title">
+                  <h2>Interview slots</h2>
+                  {isHead && (
+                    <button
+                      disabled={busy}
+                      onClick={() => toggleForm("interview")}
+                    >
+                      {form === "interview" ? "Close form" : "Add slot"}
+                    </button>
+                  )}
+                </div>
+                {form === "interview" && (
+                  <form
+                    className="entry-form"
+                    onSubmit={(event) =>
+                      submit(
+                        event,
+                        "/interviews",
+                        "POST",
+                        "Interview slot created.",
+                        ({ venue, ...values }) => ({
+                          ...values,
+                          location:
+                            venue === "online" ? "Online" : "Approved room",
+                          meetingId: venue === "online" ? null : Number(venue),
+                        }),
+                      )
+                    }
+                  >
+                    <div className="form-grid">
+                      <Field label="Title" name="title" maxLength={150} />
+                      <Field
+                        label="Date"
+                        name="date"
+                        type="date"
+                        min={today()}
+                      />
+                      <Field label="Start time" name="startTime" type="time" />
+                      <Field label="End time" name="endTime" type="time" />
+                      <label>
+                        Interview location
+                        <select name="venue" defaultValue="online" required>
+                          <option value="online">
+                            Online — no university room
+                          </option>
+                          {data.meetings
+                            .filter(
+                              (m) =>
+                                m.status === "ACTIVE" &&
+                                bookingFor(m.id)?.status === "APPROVED",
+                            )
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.title} · {m.date} ·{" "}
+                                {bookingFor(m.id).roomName} · {time(m.time)}–
+                                {time(m.endTime)}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <p className="hint">
+                        For an on-campus interview, choose an approved meeting
+                        booking and keep the slot within its date and time.
+                      </p>
+                    </div>
+                    <button disabled={busy}>Save slot</button>
+                  </form>
+                )}
+                {role === "STUDENT" && (
+                  <p className="hint">
+                    Choose an available slot. You can cancel your own
+                    reservation.
+                  </p>
+                )}
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Title</th>
+                        <th>Club</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Location</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.interviews.map((item) => (
+                        <tr key={item.id}>
+                          <td>{item.title}</td>
+                          <td>
+                            {data.clubs.find((c) => c.code === item.clubCode)
+                              ?.name || item.clubCode}
+                          </td>
+                          <td>{item.date}</td>
+                          <td className="nowrap">
+                            {time(item.startTime)}–{time(item.endTime)}
+                          </td>
+                          <td>{item.location}</td>
+                          <td>
+                            <Status
+                              value={
+                                item.cancelled
+                                  ? "CANCELLED"
+                                  : item.mine
+                                    ? "YOUR_RESERVATION"
+                                    : item.available
+                                      ? "AVAILABLE"
+                                      : "UNAVAILABLE"
+                              }
+                            />
+                            {isHead && item.studentEmail && (
+                              <small className="reservation-owner">
+                                {item.studentEmail}
+                              </small>
+                            )}
+                          </td>
+                          <td>
+                            {role === "STUDENT" && item.available && (
+                              <button
+                                disabled={busy}
+                                onClick={() =>
+                                  act(
+                                    `/interviews/${item.id}/reserve`,
+                                    "POST",
+                                    undefined,
+                                    "Interview reserved.",
+                                  )
+                                }
+                              >
+                                Reserve
+                              </button>
+                            )}
+                            {role === "STUDENT" && item.mine && (
+                              <button
+                                className="secondary"
+                                disabled={busy}
+                                onClick={() =>
+                                  act(
+                                    `/interviews/${item.id}/release`,
+                                    "POST",
+                                    undefined,
+                                    "Reservation cancelled.",
+                                  )
+                                }
+                              >
+                                Cancel reservation
+                              </button>
+                            )}
+                            {isHead && !item.cancelled && (
+                              <button
+                                className="danger"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      "Cancel this interview slot?",
+                                    )
+                                  )
+                                    act(
+                                      `/interviews/${item.id}/cancel`,
+                                      "POST",
+                                      undefined,
+                                      "Interview slot cancelled.",
+                                    );
+                                }}
+                              >
+                                Cancel slot
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {!data.interviews.length && (
+                  <Empty>No interview slots yet.</Empty>
+                )}
+              </section>
+            )}
+
+            {page === "Budget" && (
+              <section className="section">
+                <h2>Club budget</h2>
+                {isFinance && (
+                  <label className="club-select">
+                    Club
+                    <select
+                      value={club}
+                      onChange={(event) => setClub(event.target.value)}
+                    >
+                      {data.clubs.map((item) => (
+                        <option key={item.code} value={item.code}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {shownBudget && (
+                  <>
+                    <dl className="budget-summary">
+                      <div>
+                        <dt>Allocated</dt>
+                        <dd>{money(shownBudget.allocated)} ₸</dd>
+                      </div>
+                      <div>
+                        <dt>Expenses</dt>
+                        <dd>{money(shownBudget.spent)} ₸</dd>
+                      </div>
+                      <div>
+                        <dt>Remaining</dt>
+                        <dd>{money(shownBudget.remaining)} ₸</dd>
+                      </div>
+                    </dl>
+                    {Number(shownBudget.remaining) < 0 && (
+                      <p className="message error">
+                        Expenses exceed the allocated budget.
+                      </p>
+                    )}
+                    {isFinance && (
+                      <form
+                        className="entry-form"
+                        onSubmit={(event) =>
+                          submit(
+                            event,
+                            `/budgets/${club}`,
+                            "PUT",
+                            "Budget updated.",
+                          )
+                        }
+                      >
+                        <Field
+                          label="Total allocation (KZT)"
+                          name="amount"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                        />
+                        <p className="hint">
+                          This replaces the total allocation.
+                        </p>
+                        <button disabled={busy}>Set budget</button>
+                      </form>
+                    )}
+                    <div className="section-title">
+                      <h3>Expense records</h3>
+                      {isHead && (
+                        <button
+                          disabled={busy}
+                          onClick={() => toggleForm("expense")}
+                        >
+                          {form === "expense" ? "Close form" : "Add expense"}
+                        </button>
+                      )}
+                    </div>
+                    {form === "expense" && (
+                      <form
+                        className="entry-form"
+                        onSubmit={(event) =>
+                          submit(
+                            event,
+                            `/budgets/${user.clubCode}/expenses`,
+                            "POST",
+                            "Expense recorded.",
+                          )
+                        }
+                      >
+                        <div className="form-grid two-fields">
+                          <Field
+                            label="Amount (KZT)"
+                            name="amount"
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                          />
+                          <Field
+                            label="Date"
+                            name="date"
+                            type="date"
+                            value={today()}
+                          />
+                          <Field
+                            label="Description"
+                            name="description"
+                            maxLength={500}
+                          />
+                          <Field
+                            label="Receipt reference"
+                            name="receiptReference"
+                            maxLength={200}
+                          />
+                        </div>
+                        <button disabled={busy}>Save expense</button>
+                      </form>
+                    )}
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Description</th>
+                            <th>Date</th>
+                            <th>Receipt reference</th>
+                            <th className="number">Amount (KZT)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {shownBudget.expenses.map((item) => (
+                            <tr key={item.id}>
+                              <td>{item.description}</td>
+                              <td>{item.expenseDate}</td>
+                              <td>{item.receiptReference}</td>
+                              <td className="number">{money(item.amount)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!shownBudget.expenses.length && (
+                      <Empty>No expenses recorded.</Empty>
+                    )}
+                  </>
+                )}
+                <p className="hint">
+                  Financial records only. No money transfers or receipt uploads.
+                </p>
+              </section>
+            )}
+          </>
+        )}
+      </main>
+      <footer>Team Winx · SDU University</footer>
+    </div>
   );
 }
-
 export default App;

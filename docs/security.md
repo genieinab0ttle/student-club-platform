@@ -17,3 +17,23 @@ Status: ✅ = implemented and covered by the code/tests, planned = not implement
 
 ## Security control shown in the demo
 Sign in as a Club Member and try to create a meeting → the backend rejects it with HTTP 403.
+
+## Final review additions
+
+| Risk | Implemented control |
+|---|---|
+| Candidate reads another candidate's email or releases their reservation | API hides the email from other candidates; release verifies the reservation owner |
+| Member reads financial records or head accesses another club's expenses | Role checks plus club ownership checks in BudgetService |
+| Two candidates reserve a slot together | Transaction and pessimistic slot-row lock; concurrent test expects exactly one winner |
+| A member publishes an announcement | AnnouncementService requires CLUB_HEAD independently of UI controls |
+
+CORS restricts browser origins but is not authentication or a general CSRF defense. The existing HTTP Basic/disabled-CSRF configuration is for localhost review. Before public deployment, use HTTPS and review credential/session handling and CSRF protection. Do not claim production security based on this demo.
+
+## Event registration revision
+
+- STUDENT is an administrator-provisioned database role, not a public registration or university SSO integration.
+- PUBLIC means visible to approved student accounts; it does not mean anonymous internet access.
+- Pending/rejected events are hidden at the API/service level. CLUB_ONLY events require own-club membership or leadership.
+- Event rosters containing names/emails are restricted to the owning club head. Students receive only their own registration statuses.
+- Capacity/approval checks and reservation changes share a database lock. A unique event/student constraint prevents duplicate records.
+- Physical interviews must refer to an approved own-club room booking; arbitrary room names cannot establish a booking.
