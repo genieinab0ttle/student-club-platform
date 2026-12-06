@@ -10,6 +10,8 @@ const emptyData = {
   announcements: [],
   interviews: [],
   budget: null,
+  events: [],
+  tickets: [],
 };
 const roleNames = {
   CLUB_HEAD: "Club head",
@@ -17,12 +19,14 @@ const roleNames = {
   ROOM_COORDINATOR: "Room coordinator",
   CANDIDATE: "Candidate",
   FINANCE_STAFF: "Finance staff",
+  STUDENT: "Student",
 };
 const pages = {
   CLUB_HEAD: ["Meetings", "Announcements", "Interviews", "Budget"],
-  MEMBER: ["Meetings", "Announcements"],
+  MEMBER: ["Events", "Meetings", "Announcements"],
   ROOM_COORDINATOR: ["Room requests"],
-  CANDIDATE: ["Interviews"],
+  CANDIDATE: ["Events", "Interviews"],
+  STUDENT: ["Events"],
   FINANCE_STAFF: ["Budget"],
 };
 function today() {
@@ -101,6 +105,8 @@ function App() {
   const [editing, setEditing] = useState(null);
   const [date, setDate] = useState("");
   const [club, setClub] = useState("WINX");
+  const [eventClub, setEventClub] = useState("");
+  const [roster, setRoster] = useState(null);
   const role = session?.user.role;
   const isHead = role === "CLUB_HEAD";
   const isFinance = role === "FINANCE_STAFF";
@@ -120,7 +126,15 @@ function App() {
         const financialAccess = ["CLUB_HEAD", "FINANCE_STAFF"].includes(
           user.role,
         );
+        const eventAccess = [
+          "STUDENT",
+          "MEMBER",
+          "CANDIDATE",
+          "CLUB_HEAD",
+        ].includes(user.role);
         const [
+          events,
+          tickets,
           clubs,
           meetings,
           rooms,
@@ -129,6 +143,8 @@ function App() {
           interviews,
           budget,
         ] = await Promise.all([
+          eventAccess ? request("/events", header) : [],
+          eventAccess ? request("/events/my-reservations", header) : [],
           request("/clubs", header),
           member ? request("/meetings", header) : [],
           roomAccess ? request("/rooms", header) : [],
@@ -144,6 +160,8 @@ function App() {
         ]);
         if (active)
           setData({
+            events,
+            tickets,
             clubs,
             meetings,
             rooms,
@@ -179,6 +197,8 @@ function App() {
       setForm("");
       setEditing(null);
       setDate("");
+      setEventClub("");
+      setRoster(null);
       setNotice("");
       setPage(pages[user.role][0]);
       setClub(user.clubCode || "WINX");
@@ -191,6 +211,7 @@ function App() {
   }
   function navigate(nextPage) {
     setPage(nextPage);
+    setRoster(null);
     setForm("");
     setEditing(null);
     setError("");
@@ -198,6 +219,7 @@ function App() {
   }
   function logout() {
     setSession(null);
+    setRoster(null);
     setData(emptyData);
     setError("");
     setNotice("");
@@ -209,8 +231,9 @@ function App() {
     setError("");
     setNotice("");
     try {
-      await request(path, session.header, method, body);
-      setNotice(message);
+      const result = await request(path, session.header, method, body);
+      setRoster(null);
+      setNotice(typeof message === "function" ? message(result) : message);
       setForm("");
       setEditing(null);
       setRefresh((value) => value + 1);
@@ -263,9 +286,26 @@ function App() {
 
   const user = session.user;
   const ownClub = data.clubs.find((item) => item.code === user.clubCode);
-  const activeMeetings = data.meetings.filter(
-    (item) => item.status !== "CANCELLED",
-  );
+  const bookingFor = (id) =>
+    data.requests.find(
+      (item) =>
+        item.meetingId === id && ["APPROVED", "PENDING"].includes(item.status),
+    ) || data.requests.find((item) => item.meetingId === id);
+  async function participants(meeting) {
+    setBusy(true);
+    setError("");
+    try {
+      const rows = await request(
+        `/events/${meeting.id}/participants`,
+        session.header,
+      );
+      setRoster({ title: meeting.title, rows });
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   const shownMeetings = data.meetings.filter(
     (item) => !date || item.date === date,
   );
@@ -273,7 +313,7 @@ function App() {
     data.budget?.clubCode === (isHead ? user.clubCode : club)
       ? data.budget
       : null;
-  const showRooms = page === "Meetings" || page === "Room requests";
+  const showRooms = (isHead && page === "Meetings") || page === "Room requests";
 
   return (
     <div className="app">
@@ -325,13 +365,19 @@ function App() {
             {page === "Meetings" && (
               <section className="section">
                 <div className="section-title">
-                  <h2>Club meetings</h2>
+                  <h2>
+                    {isHead
+                      ? "Club meetings and events"
+                      : "Approved club meetings"}
+                  </h2>
                   {isHead && (
                     <button
                       disabled={busy}
                       onClick={() => toggleForm("meeting")}
                     >
-                      {form === "meeting" ? "Close form" : "Add meeting"}
+                      {form === "meeting"
+                        ? "Close form"
+                        : "Create meeting / event"}
                     </button>
                   )}
                 </div>
@@ -342,13 +388,24 @@ function App() {
                     onSubmit={(event) =>
                       submit(
                         event,
-                        editing ? `/meetings/${editing.id}` : "/meetings",
+                        editing
+                          ? `/room-requests/meetings/${editing.id}`
+                          : "/room-requests/meetings",
                         editing ? "PUT" : "POST",
-                        editing ? "Meeting updated." : "Meeting created.",
+                        editing
+                          ? "Saved. Changed room or schedule requires approval again."
+                          : "Saved and sent to the coordinator. Hidden from students until approved.",
+                        (values) => ({
+                          ...values,
+                          roomId: Number(values.roomId),
+                          capacity: Number(values.capacity),
+                        }),
                       )
                     }
                   >
-                    <h3>{editing ? "Edit meeting" : "New meeting"}</h3>
+                    <h3>
+                      {editing ? "Edit meeting / event" : "New meeting / event"}
+                    </h3>
                     <div className="form-grid">
                       <Field
                         label="Title"
@@ -381,17 +438,50 @@ function App() {
                             : time(editing.endTime)
                         }
                       />
+                      <label>
+                        Who can attend?
+                        <select
+                          name="audience"
+                          defaultValue={editing?.audience || "CLUB_ONLY"}
+                          required
+                        >
+                          <option value="CLUB_ONLY">Club members only</option>
+                          <option value="PUBLIC">All SDU students</option>
+                        </select>
+                      </label>
                       <Field
-                        label="Preferred location"
-                        name="location"
-                        value={editing?.location}
-                        maxLength={150}
+                        label="Number of places"
+                        name="capacity"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={editing?.capacity || 20}
                       />
+                      <label>
+                        Room to request
+                        <select
+                          name="roomId"
+                          required
+                          defaultValue={bookingFor(editing?.id)?.roomId || ""}
+                        >
+                          <option value="" disabled>
+                            Select a room
+                          </option>
+                          {data.rooms.map((room) => (
+                            <option key={room.id} value={room.id}>
+                              {room.name} — {room.capacity} seats
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     </div>
                     <p className="hint">
-                      To reserve a room, submit a room request below.
+                      The room is not booked yet. Save sends a request to
+                      university staff. Students can see this meeting only after
+                      approval. Changing the date, time or room cancels existing
+                      event reservations.
                     </p>
-                    <button disabled={busy}>Save meeting</button>
+                    <button disabled={busy}>Save and request approval</button>
                   </form>
                 )}
                 <div className="filter-row">
@@ -417,8 +507,9 @@ function App() {
                         <th>Title</th>
                         <th>Date</th>
                         <th>Time</th>
-                        <th>Location</th>
-                        <th>Status</th>
+                        <th>Audience / places</th>
+                        <th>Confirmed room</th>
+                        <th>Room approval</th>
                         {isHead && <th>Actions</th>}
                       </tr>
                     </thead>
@@ -430,9 +521,33 @@ function App() {
                           <td className="nowrap">
                             {time(item.time)}–{time(item.endTime)}
                           </td>
-                          <td>{item.location}</td>
                           <td>
-                            <Status value={item.status} />
+                            {item.audience === "PUBLIC"
+                              ? "All students"
+                              : "Club members"}
+                            <small className="reservation-owner">
+                              {item.capacity} places
+                            </small>
+                          </td>
+                          <td>
+                            {item.status !== "CANCELLED" &&
+                            bookingFor(item.id)?.status === "APPROVED"
+                              ? bookingFor(item.id).roomName
+                              : "Not approved"}
+                          </td>
+                          <td>
+                            <Status
+                              value={
+                                item.status === "CANCELLED"
+                                  ? "CANCELLED"
+                                  : bookingFor(item.id)?.status || "DRAFT"
+                              }
+                            />
+                            {bookingFor(item.id)?.status === "PENDING" && (
+                              <small className="reservation-owner">
+                                Requested: {bookingFor(item.id).roomName}
+                              </small>
+                            )}
                           </td>
                           {isHead && (
                             <td>
@@ -467,6 +582,13 @@ function App() {
                                   >
                                     Cancel
                                   </button>
+                                  <button
+                                    className="secondary"
+                                    disabled={busy}
+                                    onClick={() => participants(item)}
+                                  >
+                                    Participants
+                                  </button>
                                 </div>
                               )}
                             </td>
@@ -476,7 +598,47 @@ function App() {
                     </tbody>
                   </table>
                 </div>
-                {!shownMeetings.length && <Empty>No meetings to show.</Empty>}
+                {!shownMeetings.length && (
+                  <Empty>No approved meetings to show.</Empty>
+                )}
+                {roster && (
+                  <div className="entry-form">
+                    <div className="section-title">
+                      <h3>Participants: {roster.title}</h3>
+                      <button
+                        className="secondary"
+                        onClick={() => setRoster(null)}
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Status</th>
+                            <th>Waiting position</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roster.rows.map((row) => (
+                            <tr key={row.email}>
+                              <td>{row.name}</td>
+                              <td>{row.email}</td>
+                              <td>
+                                <Status value={row.status} />
+                              </td>
+                              <td>{row.waitingPosition || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {!roster.rows.length && <Empty>No reservations yet.</Empty>}
+                  </div>
+                )}
               </section>
             )}
 
@@ -488,57 +650,10 @@ function App() {
                   request.
                 </p>
                 {isHead && (
-                  <form
-                    className="entry-form"
-                    onSubmit={(event) =>
-                      submit(
-                        event,
-                        "/room-requests",
-                        "POST",
-                        "Room request submitted.",
-                        (values) => ({
-                          meetingId: Number(values.meetingId),
-                          roomId: Number(values.roomId),
-                        }),
-                      )
-                    }
-                  >
-                    <div className="form-grid two-fields">
-                      <label>
-                        Meeting
-                        <select name="meetingId" required defaultValue="">
-                          <option value="" disabled>
-                            Select a meeting
-                          </option>
-                          {activeMeetings.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.title} · {item.date} · {time(item.time)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        Room
-                        <select name="roomId" required defaultValue="">
-                          <option value="" disabled>
-                            Select a room
-                          </option>
-                          {data.rooms.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <button
-                      disabled={
-                        busy || !activeMeetings.length || !data.rooms.length
-                      }
-                    >
-                      Request room
-                    </button>
-                  </form>
+                  <p className="hint">
+                    Requests are sent from the meeting form above. To retry a
+                    rejected request, edit the meeting and save it again.
+                  </p>
                 )}
                 <div className="table-wrap">
                   <table>
@@ -612,6 +727,203 @@ function App() {
                 </div>
                 {!data.requests.length && <Empty>No room requests yet.</Empty>}
               </section>
+            )}
+
+            {page === "Events" && (
+              <>
+                <section className="section">
+                  <div className="section-title">
+                    <h2>Available events</h2>
+                    <button
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => setRefresh((value) => value + 1)}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  <p className="hint">
+                    Only approved upcoming events are shown. Club-only meetings
+                    are visible to members of that club.
+                  </p>
+                  <label className="club-select">
+                    Filter by club
+                    <select
+                      value={eventClub}
+                      onChange={(event) => setEventClub(event.target.value)}
+                    >
+                      <option value="">All clubs</option>
+                      {data.clubs.map((item) => (
+                        <option key={item.code} value={item.code}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>Club</th>
+                          <th>Date / time</th>
+                          <th>Confirmed room</th>
+                          <th>Places</th>
+                          <th>Reservation</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.events
+                          .filter(
+                            (item) => !eventClub || item.clubCode === eventClub,
+                          )
+                          .map((item) => (
+                            <tr key={item.id}>
+                              <td>
+                                {item.title}
+                                <small className="reservation-owner">
+                                  {item.audience === "PUBLIC"
+                                    ? "All SDU students"
+                                    : "Club members only"}
+                                </small>
+                              </td>
+                              <td>
+                                {data.clubs.find(
+                                  (c) => c.code === item.clubCode,
+                                )?.name || item.clubCode}
+                              </td>
+                              <td>
+                                {item.date}
+                                <small className="reservation-owner nowrap">
+                                  {time(item.time)}–{time(item.endTime)}
+                                </small>
+                              </td>
+                              <td>{item.confirmedRoom}</td>
+                              <td>
+                                {item.availableSeats} of {item.capacity} free
+                                <small className="reservation-owner">
+                                  {item.waitingCount} waiting
+                                </small>
+                              </td>
+                              <td>
+                                {["CONFIRMED", "WAITLISTED"].includes(
+                                  item.myStatus,
+                                ) ? (
+                                  <>
+                                    <Status value={item.myStatus} />
+                                    {item.waitingPosition > 0 && (
+                                      <small className="reservation-owner">
+                                        Position {item.waitingPosition}
+                                      </small>
+                                    )}
+                                  </>
+                                ) : (
+                                  <button
+                                    disabled={busy}
+                                    onClick={() =>
+                                      act(
+                                        `/events/${item.id}/reserve`,
+                                        "POST",
+                                        undefined,
+                                        (result) =>
+                                          result.status === "CONFIRMED"
+                                            ? "Your place is reserved. Your ticket is below."
+                                            : "Added to the waiting list. This is not a confirmed place.",
+                                      )
+                                    }
+                                  >
+                                    {item.availableSeats > 0
+                                      ? "Reserve a place"
+                                      : "Join waiting list"}
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!data.events.filter(
+                    (item) => !eventClub || item.clubCode === eventClub,
+                  ).length && (
+                    <Empty>No approved upcoming events available.</Empty>
+                  )}
+                </section>
+                <section className="section">
+                  <h2>My reservations</h2>
+                  <p className="hint">
+                    A waiting-list entry is not a ticket. If a place becomes
+                    free, the first waiting student is confirmed automatically.
+                    Press Refresh to see changes. Rescheduled or cancelled
+                    events require a new reservation.
+                  </p>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Event</th>
+                          <th>Date / time</th>
+                          <th>Room</th>
+                          <th>Status</th>
+                          <th>Ticket / waiting position</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.tickets.map((item) => (
+                          <tr key={item.eventId}>
+                            <td>{item.title}</td>
+                            <td>
+                              {item.date}
+                              <small className="reservation-owner nowrap">
+                                {time(item.time)}–{time(item.endTime)}
+                              </small>
+                            </td>
+                            <td>{item.confirmedRoom}</td>
+                            <td>
+                              <Status value={item.status} />
+                            </td>
+                            <td>
+                              {item.status === "CONFIRMED" ? (
+                                <code className="ticket-code">
+                                  {item.ticketCode}
+                                </code>
+                              ) : item.status === "WAITLISTED" ? (
+                                `Waiting position: ${item.waitingPosition}`
+                              ) : (
+                                "No valid ticket"
+                              )}
+                            </td>
+                            <td>
+                              {["CONFIRMED", "WAITLISTED"].includes(
+                                item.status,
+                              ) && (
+                                <button
+                                  className="secondary"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    act(
+                                      `/events/${item.eventId}/cancel`,
+                                      "POST",
+                                      undefined,
+                                      "Your reservation was cancelled.",
+                                    )
+                                  }
+                                >
+                                  Cancel reservation
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {!data.tickets.length && (
+                    <Empty>You have no reservations.</Empty>
+                  )}
+                </section>
+              </>
             )}
 
             {page === "Announcements" && (
@@ -692,6 +1004,12 @@ function App() {
                         "/interviews",
                         "POST",
                         "Interview slot created.",
+                        ({ venue, ...values }) => ({
+                          ...values,
+                          location:
+                            venue === "online" ? "Online" : "Approved room",
+                          meetingId: venue === "online" ? null : Number(venue),
+                        }),
                       )
                     }
                   >
@@ -705,7 +1023,31 @@ function App() {
                       />
                       <Field label="Start time" name="startTime" type="time" />
                       <Field label="End time" name="endTime" type="time" />
-                      <Field label="Location" name="location" maxLength={150} />
+                      <label>
+                        Interview location
+                        <select name="venue" defaultValue="online" required>
+                          <option value="online">
+                            Online — no university room
+                          </option>
+                          {data.meetings
+                            .filter(
+                              (m) =>
+                                m.status === "ACTIVE" &&
+                                bookingFor(m.id)?.status === "APPROVED",
+                            )
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.title} · {m.date} ·{" "}
+                                {bookingFor(m.id).roomName} · {time(m.time)}–
+                                {time(m.endTime)}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <p className="hint">
+                        For an on-campus interview, choose an approved meeting
+                        booking and keep the slot within its date and time.
+                      </p>
                     </div>
                     <button disabled={busy}>Save slot</button>
                   </form>
