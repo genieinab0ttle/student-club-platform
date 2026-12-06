@@ -8,7 +8,7 @@ From your existing repository, save/commit local work first. Then:
 
 ```bash
 git fetch origin
-git switch feature/final-platform
+git switch submission-final
 git pull --ff-only
 ```
 
