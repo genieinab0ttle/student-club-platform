@@ -17,6 +17,16 @@ public class InterviewSlot {
   private LocalTime startTime;
   private LocalTime endTime;
   private String location;
+  private Long meetingId;
+
+  public Long getMeetingId() {
+    return meetingId;
+  }
+
+  public void setMeetingId(Long value) {
+    meetingId = value;
+  }
+
   private String reservedBy;
   private boolean cancelled;
 

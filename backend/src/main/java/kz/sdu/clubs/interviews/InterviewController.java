@@ -23,7 +23,8 @@ public class InterviewController {
     @NotNull LocalDate date,
     @NotNull LocalTime startTime,
     @NotNull LocalTime endTime,
-    @NotBlank @Size(max = 150) String location
+    @NotBlank @Size(max = 150) String location,
+    Long meetingId
   ) {}
 
   @GetMapping
@@ -43,6 +44,7 @@ public class InterviewController {
       i.startTime(),
       i.endTime(),
       i.location(),
+      i.meetingId(),
       p.getName()
     );
   }

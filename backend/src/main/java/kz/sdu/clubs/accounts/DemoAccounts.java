@@ -40,6 +40,8 @@ public class DemoAccounts implements CommandLineRunner {
     @Value("${demo.accounts.candidate-password:}") private String candidatePassword;
     @Value("${demo.accounts.finance-email:finance@sdu.edu.kz}") private String financeEmail;
     @Value("${demo.accounts.finance-password:}") private String financePassword;
+    @Value("${demo.accounts.student-email:student@sdu.edu.kz}") private String studentEmail;
+    @Value("${demo.accounts.student-password:}") private String studentPassword;
 
     public DemoAccounts(
             AppUserRepository repository,
@@ -67,6 +69,7 @@ public class DemoAccounts implements CommandLineRunner {
             "Room Coordinator", Role.ROOM_COORDINATOR, null
         );
         if (!candidatePassword.isBlank()) addAccount(candidateEmail,candidatePassword,"Club Candidate",Role.CANDIDATE,null);
+        if (!studentPassword.isBlank()) addAccount(studentEmail,studentPassword,"SDU Student",Role.STUDENT,null);
         if (!financePassword.isBlank()) addAccount(financeEmail,financePassword,"Finance Staff",Role.FINANCE_STAFF,null);
     }
 
